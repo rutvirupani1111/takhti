@@ -381,6 +381,7 @@ route('POST', '/api/signup', async (c) => {
   }
   c.setCookie('sid', token, SESSION_DAYS * 86400);
   if (boardRow) await initRoom(c.env, boardRow);
+  if (Math.random() < 0.05) c.ctx.waitUntil(cleanup(db));
   return json({ user: { id: userId, name, email: mail, lang }, board: boardRow ? boardJson(boardRow) : null, recoveryCode: code }, 201);
 });
 
@@ -401,9 +402,13 @@ async function initRoom(env, boardRow, extra = {}) {
 }
 
 // Closes a user's open live connections on every board they are in, so they must sign in again there.
+// Done before answering (work left for after the answer reached the phones about 10 seconds late),
+// but never holds the answer for more than 3 seconds.
 async function dropEverywhere(c, userId) {
   const rows = await c.db().query('select board_id from members where user_id = $1', [userId]);
-  c.ctx.waitUntil(Promise.all(rows.map((r) => roomCall(c.env, r.board_id, '/drop', { userId }))));
+  const all = Promise.all(rows.map((r) => roomCall(c.env, r.board_id, '/drop', { userId })));
+  c.ctx.waitUntil(all);
+  await Promise.race([all, new Promise((resolve) => setTimeout(resolve, 3000))]);
 }
 
 route('POST', '/api/signin', async (c) => {
@@ -937,7 +942,9 @@ route('POST', '/api/demo', async (c) => {
       return json({ board: { id: d.id, name: d.name, kind: d.kind, demo: d.demo }, resumed: true });
     }
   }
-  const wait = await rateLimit(c.db(), [['demo:' + await c.ipKey(), 3600, 12], ['demo:all', 3600, 600]]);
+  // A new demo stores about 40 rows, and the free plan allows 100,000 a day for the whole app, so new
+  // demos are capped per network and overall. Visitors who already have a demo keep it (above).
+  const wait = await rateLimit(c.db(), [['demo:' + await c.ipKey(), 3600, 20], ['demo:all', 3600, 240]]);
   if (wait) throw slowDown(wait);
   const kind = oneOf(b.kind, 'kind', KINDS, 'home');
   const lang = oneOf(b.lang, 'lang', LANGS, 'en');
@@ -977,7 +984,7 @@ function tvToken(c) {
 }
 
 route('POST', '/api/tv/start', async (c) => {
-  const wait = await rateLimit(c.db(), [['tvstart:' + await c.ipKey(), 600, 40]]);
+  const wait = await rateLimit(c.db(), [['tvstart:' + await c.ipKey(), 600, 120]]);
   if (wait) throw slowDown(wait);
   const secret = randomToken(24);
   const secretHash = await sha256hex(secret);
