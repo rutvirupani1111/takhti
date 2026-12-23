@@ -63,15 +63,15 @@ export function makeDb(url) {
   };
 }
 
-// Fixed-window counters. Each item: [bucket, windowSeconds, limit]. One request for all of them.
+// Fixed-window counters. Each item: [bucket, windowSeconds, limit, cost = 1]. One request for all of them.
 // Returns null when every bucket is under its limit, or the seconds to wait for the first one that is over.
 export async function rateLimit(db, items) {
-  const sql = `insert into rate_limits (bucket, window_start, hits) values ($1, now(), 1)
+  const sql = `insert into rate_limits (bucket, window_start, hits) values ($1, now(), $3::int)
     on conflict (bucket) do update set
-      hits = case when rate_limits.window_start < now() - make_interval(secs => $2::int) then 1 else rate_limits.hits + 1 end,
+      hits = case when rate_limits.window_start < now() - make_interval(secs => $2::int) then $3::int else rate_limits.hits + $3::int end,
       window_start = case when rate_limits.window_start < now() - make_interval(secs => $2::int) then now() else rate_limits.window_start end
     returning hits, greatest(1, ceil(extract(epoch from (window_start + make_interval(secs => $2::int) - now()))))::int as wait`;
-  const results = await db.tx(items.map(([bucket, secs]) => [sql, [bucket, secs]]));
+  const results = await db.tx(items.map(([bucket, secs, , cost = 1]) => [sql, [bucket, secs, cost]]));
   for (let i = 0; i < items.length; i++) {
     const row = results[i][0];
     if (row && Number(row.hits) > items[i][2]) return Number(row.wait) || 60;

@@ -21,6 +21,10 @@ const AI_DAILY = 20;
 const AI_DAILY_DEMO = 5;
 const MAX_JSON = 20000; // bytes
 const MAX_PHOTO = 1600000; // bytes
+// Everything that stores something on a board costs points from one daily budget per internet address
+// (a change 1, a TV code 1, a photo 5, a board 10, a demo 30). One address alone can then never use up
+// the free plan's daily storage writes, which would stop every board for everyone.
+const IP_DAILY_COST = 5000;
 const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
 // Exact shapes of every id the API accepts, so a made-up id never reaches the database or wakes a Durable Object.
@@ -143,6 +147,19 @@ async function hasher(env, payload) {
   const res = await stubFetch(stub, 'https://hasher/', { method: 'POST', body: JSON.stringify(payload), headers: { 'Content-Type': 'application/json' } });
   if (!res.ok) throw new ApiError(503, 'db', 'We could not check the password just now. Please try again.', { wait: 5 });
   return readJson(res);
+}
+
+// The rate-limit item for the daily budget of this internet address.
+async function ipCost(c, cost) {
+  return ['cost:' + await c.ipKey(), 86400, IP_DAILY_COST, cost];
+}
+
+// Daily budget check for a board change. A database blip never blocks a change here: the board's own
+// hourly and daily limits still hold.
+async function spendIp(c, cost) {
+  let wait = null;
+  try { wait = await rateLimit(c.db(), [await ipCost(c, cost)]); } catch (err) { if (!(err instanceof DbError)) throw err; }
+  if (wait) throw slowDown(wait);
 }
 
 // Per-purpose keys made from the IP_SALT secret, so one secret is enough for this free setup.
@@ -355,7 +372,7 @@ route('POST', '/api/signup', async (c) => {
     board = { name: text(b.board.name, 'boardName', { min: 1, max: 60 }), kind: oneOf(b.board.kind, 'kind', KINDS, 'home') };
   }
   const db = c.db();
-  const wait = await rateLimit(db, [['signup:' + await c.ipKey(), 3600, 20], ['signup:all', 3600, 600]]);
+  const wait = await rateLimit(db, [['signup:' + await c.ipKey(), 3600, 20], ['signup:all', 3600, 600], await ipCost(c, board ? 10 : 1)]);
   if (wait) throw slowDown(wait);
   if (await db.one('select 1 as x from users where email = $1', [mail])) throw EMAIL_TAKEN();
   const hash = await hashPassword(c.env, pw);
@@ -568,7 +585,7 @@ route('POST', '/api/boards', async (c) => {
     `select id, name, kind, lang, tz, upi_id, upi_name from boards
      where owner_id = $1 and name = $2 and created_at > now() - interval '30 seconds' order by created_at desc limit 1`, [s.user.id, name]);
   if (recent) return json({ board: boardJson(recent), role: 'owner', again: true }, 200);
-  const wait = await rateLimit(db, [['mkboard:' + s.user.id, 86400, 30]]);
+  const wait = await rateLimit(db, [['mkboard:' + s.user.id, 86400, 30], await ipCost(c, 10)]);
   if (wait) throw slowDown(wait);
   const owned = await db.one('select count(*)::int as n from boards where owner_id = $1', [s.user.id]);
   if (owned.n >= LIMITS.boardsOwned) throw new ApiError(409, 'limit', `You can own up to ${LIMITS.boardsOwned} boards.`);
@@ -592,7 +609,7 @@ route('GET', '/api/boards/:id', async (c, p) => {
 });
 
 route('POST', '/api/boards/:id', async (c, p) => {
-  const a = await c.access(p.id, { owner: true });
+  const [a] = await Promise.all([c.access(p.id, { owner: true }), spendIp(c, 1)]);
   const b = await c.body();
   let cur = a.board;
   if (a.demo) {
@@ -725,7 +742,7 @@ route('POST', '/api/boards/:id/invites', async (c, p) => {
   }
   const active = await db.one('select count(*)::int as n from invites where board_id = $1 and revoked_at is null and expires_at > now() and uses < max_uses', [a.boardId]);
   if (active.n >= LIMITS.invites) throw new ApiError(409, 'limit', `You can have ${LIMITS.invites} invite links at a time. Cancel an old one first.`);
-  const wait = await rateLimit(db, [['mkinvite:' + a.user.id, 86400, 40]]);
+  const wait = await rateLimit(db, [['mkinvite:' + a.user.id, 86400, 40], await ipCost(c, 1)]);
   if (wait) throw slowDown(wait);
   const id = randomId('i', 12);
   const code = await inviteCode(c.env, id);
@@ -808,7 +825,7 @@ const CONTENT = new RegExp('^/(?:' + [
 ].join('|') + ')$');
 
 async function contentRoute(c, boardId, rest) {
-  const a = await c.access(boardId);
+  const [a] = await Promise.all([c.access(boardId), spendIp(c, 1)]);
   const body = JSON.stringify(await c.body());
   const res = await c.roomFetch(a, rest, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
   const headers = { ...API_HEADERS };
@@ -844,7 +861,7 @@ route('POST', '/api/boards/:id/photos', async (c, p) => {
   if (!len) throw new ApiError(411, 'photo_empty', 'Choose a picture first.');
   const tooBig = () => new ApiError(413, 'photo_big', 'This picture is too big. Use one under 1.5 MB.');
   if (len > MAX_PHOTO) throw tooBig();
-  const wait = await rateLimit(c.db(), [['upload:' + (a.demo ? await c.ipKey() : a.user.id), 3600, a.demo ? 10 : 60]]);
+  const wait = await rateLimit(c.db(), [['upload:' + (a.demo ? await c.ipKey() : a.user.id), 3600, a.demo ? 10 : 60], await ipCost(c, 5)]);
   if (wait) throw slowDown(wait);
   const bytes = await readCapped(c.request, MAX_PHOTO, tooBig);
   const res = await c.roomFetch(a, '/photos', {
@@ -872,7 +889,11 @@ route('POST', '/api/boards/:id/screens', async (c, p) => {
   const mode = oneOf(b.mode, 'mode', MODES);
   const lang = oneOf(b.lang, 'lang', LANGS, 'en');
   const ipk = await c.ipKey();
-  const wait = await rateLimit(c.db(), [['pair:' + (a.demo ? 'demo' : a.user.id) + ':' + ipk, 600, 10], ['pairip:' + ipk, 600, 30]]);
+  // Codes are 6 digits, so tries are capped per person, per address and per address per day: guessing
+  // someone else's waiting TV stays out of reach.
+  const wait = await rateLimit(c.db(), [
+    ['pair:' + (a.demo ? 'demo' : a.user.id) + ':' + ipk, 600, 10], ['pairip:' + ipk, 600, 30], ['pairday:' + ipk, 86400, 100], await ipCost(c, 1),
+  ]);
   if (wait) throw slowDown(wait);
   const pr = pairRoom(c.env, code);
   const claim = await stubFetch(pr, 'https://pair/claim', { method: 'POST', body: '{}' });
@@ -906,8 +927,8 @@ route('POST', '/api/boards/:id/ask', async (c, p) => {
   const db = c.db();
   const ipk = await c.ipKey();
   const wait = await rateLimit(db, a.demo
-    ? [['askip:' + ipk, 3600, 8]]
-    : [['ask:' + a.user.id, 3600, 12], ['askip:' + ipk, 3600, 40]]);
+    ? [['askip:' + ipk, 3600, 8], await ipCost(c, 1)]
+    : [['ask:' + a.user.id, 3600, 12], ['askip:' + ipk, 3600, 40], await ipCost(c, 1)]);
   if (wait) throw slowDown(wait);
   if (!c.env.GEMINI_API_KEY) throw new ApiError(503, 'ai_off', 'Ask is not available right now. Everything else works as usual.');
   const cap = a.demo ? AI_DAILY_DEMO : AI_DAILY;
@@ -944,7 +965,7 @@ route('POST', '/api/demo', async (c) => {
   }
   // A new demo stores about 40 rows, and the free plan allows 100,000 a day for the whole app, so new
   // demos are capped per network and overall. Visitors who already have a demo keep it (above).
-  const wait = await rateLimit(c.db(), [['demo:' + await c.ipKey(), 3600, 20], ['demo:all', 3600, 240]]);
+  const wait = await rateLimit(c.db(), [['demo:' + await c.ipKey(), 3600, 20], ['demo:all', 3600, 240], await ipCost(c, 30)]);
   if (wait) throw slowDown(wait);
   const kind = oneOf(b.kind, 'kind', KINDS, 'home');
   const lang = oneOf(b.lang, 'lang', LANGS, 'en');
@@ -984,7 +1005,7 @@ function tvToken(c) {
 }
 
 route('POST', '/api/tv/start', async (c) => {
-  const wait = await rateLimit(c.db(), [['tvstart:' + await c.ipKey(), 600, 120]]);
+  const wait = await rateLimit(c.db(), [['tvstart:' + await c.ipKey(), 600, 120], await ipCost(c, 1)]);
   if (wait) throw slowDown(wait);
   const secret = randomToken(24);
   const secretHash = await sha256hex(secret);

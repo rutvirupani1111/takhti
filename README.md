@@ -39,4 +39,4 @@ Apply new migrations with the Neon owner role before deploying code that needs t
 
 10 TVs, 20 people, 50 notes, 30 reminders, 30 slides, 60 photos (each made smaller on the phone first, 1.5 MB at most) and 20 questions a day.
 
-A board can save 600 changes an hour and 4,000 a day (a demo 150 and 400), so one board can never use up the free plan's daily limits for everyone else.
+A board can save 600 changes an hour and 4,000 a day (a demo 150 and 400), and one internet address can make about 5,000 changes a day across all boards, so no single board or visitor can use up the free plan's daily limits for everyone else.
