@@ -10,8 +10,8 @@
 <meta property="og:description" content="Turn your TV into a notice board you run from your phone. Free, nothing to install on the TV.">
 <link rel="icon" href="/img/logo.svg" type="image/svg+xml">
 <link rel="manifest" href="/manifest.webmanifest">
-<link rel="stylesheet" href="/css/app.css?v=103">
-<link rel="stylesheet" href="/css/site.css?v=103">
+<link rel="stylesheet" href="/css/app.css?v=104">
+<link rel="stylesheet" href="/css/site.css?v=104">
 </head>
 <body data-page="home">
 <a class="skip" href="#main">Skip to content</a>
@@ -36,18 +36,18 @@
     <div class="mock" aria-hidden="true">
       <div class="mock-tv">
         <div class="mock-screen">
-          <div class="mock-head"><span>Sharma family</span><span class="mock-time">9:00 pm</span></div>
+          <div class="mock-head"><span data-t="mock_family">Sharma family</span><span class="mock-time" data-t="mock_time">9:00 pm</span></div>
           <div class="mock-body">
             <div class="mock-left">
-              <div class="mock-card"><p class="mock-label">Reminders</p><p class="mock-rem due">Now  BP tablet for Dadi</p><p class="mock-rem">9:30 pm  Lock the door</p></div>
-              <div class="mock-notes"><div class="mock-note">Milk, bread and eggs</div><div class="mock-note p">दादी जी की दवा कल खत्म होगी</div></div>
+              <div class="mock-card"><p class="mock-label" data-t="mock_rem">Reminders</p><p class="mock-rem due" data-t="mock_due">Now: BP tablet for Dadi</p><p class="mock-rem" data-t="mock_rem2">9:30 pm: Lock the door</p></div>
+              <div class="mock-notes"><div class="mock-note" data-t="mock_note">Milk, bread and eggs</div><div class="mock-note p">दादी जी की दवा कल खत्म होगी</div></div>
             </div>
             <div class="mock-right"><img src="/img/sample-kites.svg" alt=""></div>
           </div>
         </div>
         <div class="mock-stand"></div>
       </div>
-      <div class="mock-phone"><div class="mock-phone-screen"><p>Show a message on the TV</p><div class="mock-input">Dinner is ready</div><div class="mock-btn">Show on TV</div></div></div>
+      <div class="mock-phone"><div class="mock-phone-screen"><p data-t="mock_title">Show a message on the TV</p><div class="mock-input" data-t="mock_input">Dinner is ready</div><div class="mock-btn" data-t="mock_btn">Show on TV</div></div></div>
     </div>
   </section>
 
@@ -81,11 +81,11 @@
       </ul>
     </section>
     <section class="card" aria-labelledby="works-h">
-      <h2 id="works-h" data-t="works_h">Works on the screen you have</h2>
+      <h2 id="works-h" data-t="works_h">What you need</h2>
       <ul class="ticks">
-        <li data-t="works_1">Samsung and LG smart TVs, in their web browser</li>
-        <li data-t="works_2">Fire TV Stick, in Silk Browser</li>
-        <li data-t="works_3">Any laptop or old tablet connected to a TV</li>
+        <li data-t="works_1">A smart TV with a web browser, like Samsung or LG</li>
+        <li data-t="works_2">Or a Fire TV Stick, with Silk Browser</li>
+        <li data-t="works_3">Or a laptop or old tablet connected to the TV</li>
       </ul>
       <p class="mt-12"><a href="/help#browser" data-t="works_help">TV has no browser? See your options</a></p>
     </section>
@@ -105,6 +105,6 @@
     <a href="/app#/signin" data-t="nav_signin">Sign in</a>
   </footer>
 </main>
-<script src="/js/site.js?v=103"></script>
+<script src="/js/site.js?v=104"></script>
 </body>
 </html>
