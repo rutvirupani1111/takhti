@@ -19,6 +19,7 @@ const TV_COOKIE_DAYS = 400;
 const LIMITS = { boardsOwned: 10, members: 20, invites: 5, inviteDays: 7, inviteUses: 10 };
 const AI_DAILY = 20;
 const AI_DAILY_DEMO = 5;
+const DEMO_NAMES = { en: 'Demo board', hi: 'डेमो बोर्ड', gu: 'ડેમો બોર્ડ' };
 const MAX_JSON = 20000; // bytes
 const MAX_PHOTO = 1600000; // bytes
 // Everything that stores something on a board costs points from one daily budget per internet address
@@ -972,12 +973,13 @@ route('POST', '/api/demo', async (c) => {
   const id = randomId('d');
   const secret = randomToken(24);
   const expiresAt = Date.now() + DEMO_HOURS * 3600 * 1000;
-  const ok = await initRoom(c.env, { id, name: 'Demo board', kind, lang, tz: 'Asia/Kolkata', upi_id: null, upi_name: null }, {
+  const name = DEMO_NAMES[lang] || DEMO_NAMES.en;
+  const ok = await initRoom(c.env, { id, name, kind, lang, tz: 'Asia/Kolkata', upi_id: null, upi_name: null }, {
     demo: { expiresAt, secretHash: await sha256hex(secret) }, seed: true,
   });
   if (!ok) throw new ApiError(503, 'db', 'We could not start the demo just now. Please try again.', { wait: 5 });
   c.setCookie('demo', `${id}.${secret}`, DEMO_HOURS * 3600);
-  return json({ board: { id, name: 'Demo board', kind, demo: { expiresAt } }, resumed: false }, 201);
+  return json({ board: { id, name, kind, demo: { expiresAt } }, resumed: false }, 201);
 });
 
 route('POST', '/api/demo/reset', async (c) => {

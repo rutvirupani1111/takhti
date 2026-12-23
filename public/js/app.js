@@ -808,7 +808,7 @@
     if (!B) return;
     B.live = on;
     var el = document.getElementById('live');
-    if (el) { clear(el); el.appendChild(h('span', { class: 'dot' + (on ? ' on' : '') })); el.appendChild(document.createTextNode(on ? t('live') : t('reconnecting'))); }
+    if (el) { clear(el); el.appendChild(h('span', { class: 'dot' + (on ? ' on' : '') })); el.appendChild(document.createTextNode(on ? t('live') : B.st ? t('reconnecting') : t('connecting'))); }
   }
 
   function onLive(m) {
@@ -1525,7 +1525,8 @@
   function connectForm(boardId, kind, code, onDone) {
     var modes = (MODES_BY_KIND[kind] || []).concat(ALL_MODES.filter(function (m) { return (MODES_BY_KIND[kind] || []).indexOf(m) < 0; }));
     var codeIn = h('input', { type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', pattern: '[0-9]*', maxlength: 7, class: 'code-input', value: code || '', placeholder: '000000' });
-    var name = h('input', { type: 'text', maxlength: 40, placeholder: t('tv_name_ph') });
+    var namePh = kind === 'shop' ? t('tv_name_ph_shop') : t('tv_name_ph');
+    var name = h('input', { type: 'text', maxlength: 40, placeholder: namePh });
     var mode = select(modes.map(function (m) { return [m, t('mode_' + m)]; }), modes[0]);
     var lang = select([['en', 'English'], ['hi', 'हिंदी'], ['gu', 'ગુજરાતી']], I.lang);
     var cf = field(t('tv_code'), codeIn);
@@ -1548,7 +1549,7 @@
       showFieldErr(cf, ''); showFieldErr(nf, ''); formError(box, '');
       var c = codeIn.value.replace(/\D/g, '');
       if (c.length !== 6) { showFieldErr(cf, t('v_code')); codeIn.focus(); return; }
-      var nm = name.value.trim() || t('tv_name_ph');
+      var nm = name.value.trim() || namePh;
       setBusy(btn, true, t('connecting'));
       api('POST', '/api/boards/' + encodeURIComponent(boardId) + '/screens', { code: c, name: nm, mode: mode.value, lang: lang.value, opts: { token: true, upi: true, sound: true } }).then(function (r) {
         setBusy(btn, false);

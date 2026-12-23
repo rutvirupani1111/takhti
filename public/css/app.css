@@ -166,8 +166,11 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .list > li:first-child { border-top: 0; padding-top: 4px; }
 .item { display: flex; gap: 12px; align-items: flex-start; }
 .item-body { flex: 1 1 auto; min-width: 0; }
-.item-title { font-weight: 650; white-space: pre-line; overflow-wrap: anywhere; }
-.item-meta { font-size: 15px; color: var(--ink-2); margin-top: 2px; overflow-wrap: anywhere; }
+.item-title { display: block; font-weight: 650; white-space: pre-line; overflow-wrap: anywhere; }
+.item-meta { display: block; font-size: 15px; color: var(--ink-2); margin-top: 2px; overflow-wrap: anywhere; }
+a.item { color: inherit; text-decoration: none; align-items: center; min-height: 44px; }
+a.item .item-title { color: var(--primary); }
+a.item:hover .item-title { text-decoration: underline; }
 .item-actions { display: flex; gap: 4px; flex: none; flex-wrap: wrap; justify-content: flex-end; }
 .row-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; margin-top: 6px; min-height: 44px; }
 /* Icon buttons stay together and move to the next line as a group when the row is too narrow. */

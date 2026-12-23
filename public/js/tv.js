@@ -2,7 +2,7 @@
    browsers. The phone does all the work; the TV only shows a code until it is paired, then the board. */
 (function () {
   'use strict';
-  var VERSION = '1.0.4';
+  var VERSION = '1.0.5';
 
   var WORDS = {
     en: {

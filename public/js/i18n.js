@@ -88,7 +88,7 @@
 
     tvs_title: 'TVs', connect_tv: 'Connect a TV', connect_step1: 'On the TV, open the web browser and go to:',
     copy_address: 'Copy address', connect_step2: 'Type the 6 numbers the TV shows:', tv_code: 'Code on the TV',
-    tv_name: 'Name for this TV', tv_name_ph: 'Living room TV', tv_shows: 'This TV shows', mode_board: 'Notes and photos',
+    tv_name: 'Name for this TV', tv_name_ph: 'Living room TV', tv_name_ph_shop: 'Counter TV', tv_shows: 'This TV shows', mode_board: 'Notes and photos',
     mode_photos: 'Photos only', mode_slides: 'Slides', mode_token: 'Token number', tv_lang: 'TV language',
     connect_btn: 'Connect TV', connecting: 'Connecting…', connected: 'TV connected', no_browser: 'TV has no web browser?',
     tvs_empty: 'No TV connected yet.', tv_online: 'On now', tv_seen: 'Last seen {ago}', tv_never: 'Not seen yet',
@@ -227,7 +227,7 @@
 
     tvs_title: 'टीवी', connect_tv: 'टीवी जोड़ें', connect_step1: 'टीवी पर वेब ब्राउज़र खोलें और यह पता डालें:',
     copy_address: 'पता कॉपी करें', connect_step2: 'टीवी पर दिख रहे 6 अंक यहां डालें:', tv_code: 'टीवी पर दिख रहा कोड',
-    tv_name: 'इस टीवी का नाम', tv_name_ph: 'बैठक वाला टीवी', tv_shows: 'यह टीवी दिखाएगा', mode_board: 'नोट और फ़ोटो',
+    tv_name: 'इस टीवी का नाम', tv_name_ph: 'बैठक वाला टीवी', tv_name_ph_shop: 'काउंटर वाला टीवी', tv_shows: 'यह टीवी दिखाएगा', mode_board: 'नोट और फ़ोटो',
     mode_photos: 'सिर्फ़ फ़ोटो', mode_slides: 'स्लाइड', mode_token: 'टोकन नंबर', tv_lang: 'टीवी की भाषा',
     connect_btn: 'टीवी जोड़ें', connecting: 'जोड़ रहे हैं…', connected: 'टीवी जुड़ गया', no_browser: 'टीवी में ब्राउज़र नहीं है?',
     tvs_empty: 'अभी कोई टीवी नहीं जुड़ा है।', tv_online: 'अभी चालू', tv_seen: 'आख़िरी बार {ago} दिखा', tv_never: 'अभी तक नहीं दिखा',
@@ -366,7 +366,7 @@
 
     tvs_title: 'ટીવી', connect_tv: 'ટીવી જોડો', connect_step1: 'ટીવી પર વેબ બ્રાઉઝર ખોલો અને આ સરનામું નાખો:',
     copy_address: 'સરનામું કૉપિ કરો', connect_step2: 'ટીવી પર દેખાતા 6 આંકડા અહીં નાખો:', tv_code: 'ટીવી પર દેખાતો કોડ',
-    tv_name: 'આ ટીવીનું નામ', tv_name_ph: 'બેઠકરૂમનું ટીવી', tv_shows: 'આ ટીવી બતાવશે', mode_board: 'નોંધ અને ફોટા',
+    tv_name: 'આ ટીવીનું નામ', tv_name_ph: 'બેઠકરૂમનું ટીવી', tv_name_ph_shop: 'કાઉન્ટરનું ટીવી', tv_shows: 'આ ટીવી બતાવશે', mode_board: 'નોંધ અને ફોટા',
     mode_photos: 'ફક્ત ફોટા', mode_slides: 'સ્લાઇડ', mode_token: 'ટોકન નંબર', tv_lang: 'ટીવીની ભાષા',
     connect_btn: 'ટીવી જોડો', connecting: 'જોડાય છે…', connected: 'ટીવી જોડાઈ ગયું', no_browser: 'ટીવીમાં બ્રાઉઝર નથી?',
     tvs_empty: 'હજી કોઈ ટીવી જોડાયું નથી.', tv_online: 'અત્યારે ચાલુ', tv_seen: 'છેલ્લે {ago} દેખાયું', tv_never: 'હજી દેખાયું નથી',
