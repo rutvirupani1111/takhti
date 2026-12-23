@@ -141,7 +141,9 @@ button { font-family: inherit; }
 /* status */
 .offline { position: fixed; top: 2vh; right: 2vw; z-index: 20; background: #b3261e; color: #ffffff; border-radius: 3vh; padding: .7vh 1.4vw; font-size: 2.4vh; font-weight: 700; }
 .offline-dot { display: inline-block; width: 1.4vh; height: 1.4vh; border-radius: 50%; background: #ffffff; margin-right: .6vw; }
-.hint { position: fixed; left: 50%; bottom: 2vh; -webkit-transform: translateX(-50%); transform: translateX(-50%); z-index: 15; background: rgba(0, 0, 0, .78); color: #f3efe4; font-size: 2.6vh; padding: 1vh 2vw; border-radius: 1.4vh; max-width: 90vw; text-align: center; }
+/* The hint fits inside the 4vh strip under the board, so it never covers a note, photo or caption. */
+.hint { position: fixed; left: 50%; bottom: .3vh; -webkit-transform: translateX(-50%); transform: translateX(-50%); z-index: 15; background: #0c1410; color: #f3efe4; font-size: 2.2vh; line-height: 1.25; padding: .2vh 1.6vw; border-radius: 1vh; border: .2vh solid #3c5a4c; text-align: center; white-space: nowrap; }
+.hint-top { top: .3vh; bottom: auto; }
 
 /* menu for the remote */
 .menu { position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 30; background: rgba(0, 0, 0, .78); display: -webkit-box; display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; -webkit-justify-content: center; justify-content: center; }

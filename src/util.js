@@ -1,6 +1,6 @@
 // Small helpers shared by the Worker and the Durable Objects. No dependencies.
 
-export const APP_VERSION = '1.0.3';
+export const APP_VERSION = '1.0.4';
 export const LANGS = ['en', 'hi', 'gu'];
 export const KINDS = ['home', 'shop'];
 export const MODES = ['board', 'photos', 'slides', 'token'];

@@ -2,11 +2,11 @@
    browsers. The phone does all the work; the TV only shows a code until it is paired, then the board. */
 (function () {
   'use strict';
-  var VERSION = '1.0.3';
+  var VERSION = '1.0.4';
 
   var WORDS = {
     en: {
-      loading: 'Starting…', connect_title: 'Connect this TV', step1: 'On your phone, open', step2: 'Tap TVs, then type this code:',
+      loading: 'Starting…', connect_title: 'Connect this TV', step1: 'On your phone, open', step2: 'Then tap Connect a TV and type this code:',
       or_scan: 'Or scan this with your phone camera', new_code_in: 'New code in {t}', connected_to: 'Connected to {name}',
       removed: 'This TV was removed from its board. Use the code below to connect it again.', no_internet: 'No internet. Trying again…',
       offline: 'Offline', reminders: 'Reminders', due_now: 'Now', no_more_today: 'No more reminders today', notes: 'Notes',
@@ -21,7 +21,7 @@
       menu_hint: 'Press OK for options', no_reminders: 'No reminders yet'
     },
     hi: {
-      loading: 'शुरू हो रहा है…', connect_title: 'यह टीवी जोड़ें', step1: 'अपने फ़ोन पर खोलें', step2: '"टीवी" दबाएं, फिर यह कोड डालें:',
+      loading: 'शुरू हो रहा है…', connect_title: 'यह टीवी जोड़ें', step1: 'अपने फ़ोन पर खोलें', step2: 'फिर "टीवी जोड़ें" दबाएं और यह कोड डालें:',
       or_scan: 'या फ़ोन के कैमरे से यह स्कैन करें', new_code_in: '{t} में नया कोड', connected_to: '{name} से जुड़ गया',
       removed: 'यह टीवी बोर्ड से हटा दिया गया है। इसे फिर से जोड़ने के लिए नीचे का कोड इस्तेमाल करें।', no_internet: 'इंटरनेट नहीं है। फिर से कोशिश हो रही है…',
       offline: 'ऑफ़लाइन', reminders: 'रिमाइंडर', due_now: 'अभी', no_more_today: 'आज के सारे रिमाइंडर हो गए', notes: 'नोट',
@@ -36,7 +36,7 @@
       menu_hint: 'विकल्पों के लिए OK दबाएं', no_reminders: 'अभी कोई रिमाइंडर नहीं है'
     },
     gu: {
-      loading: 'શરૂ થાય છે…', connect_title: 'આ ટીવી જોડો', step1: 'તમારા ફોન પર ખોલો', step2: '"ટીવી" દબાવો, પછી આ કોડ નાખો:',
+      loading: 'શરૂ થાય છે…', connect_title: 'આ ટીવી જોડો', step1: 'તમારા ફોન પર ખોલો', step2: 'પછી "ટીવી જોડો" દબાવો અને આ કોડ નાખો:',
       or_scan: 'અથવા ફોનના કૅમેરાથી આ સ્કૅન કરો', new_code_in: '{t} માં નવો કોડ', connected_to: '{name} સાથે જોડાયું',
       removed: 'આ ટીવી બોર્ડમાંથી કાઢી નખાયું છે. તેને ફરી જોડવા નીચેનો કોડ વાપરો.', no_internet: 'ઇન્ટરનેટ નથી. ફરી પ્રયત્ન થાય છે…',
       offline: 'ઑફલાઇન', reminders: 'રિમાઇન્ડર', due_now: 'અત્યારે', no_more_today: 'આજના બધા રિમાઇન્ડર પૂરા', notes: 'નોંધ',
@@ -194,6 +194,8 @@
     if (PREVIEW) return;
     var h = $('hint');
     h.textContent = text;
+    // Board and token layouts keep a free strip at the bottom; slides and photos use the top edge.
+    h.className = 'hint' + (mode === 'slides' || mode === 'photos' ? ' hint-top' : '');
     h.hidden = false;
     clearTimeout(hintTimer);
     if (ms) hintTimer = setTimeout(function () { h.hidden = true; }, ms);
@@ -745,6 +747,11 @@
     // Heights in pixels, worked out here, because old TV browsers do not size percentages inside flex boxes.
     var unit = window.innerHeight / 100;
     var avail = view.notes.clientHeight - (pages > 1 ? 4 * unit : 0);
+    clearTimeout(timers.notesAgain);
+    if (avail < 10 * unit && (view.notesTries || 0) < 5) {
+      view.notesTries = (view.notesTries || 0) + 1;
+      timers.notesAgain = setTimeout(renderNotes, 400);
+    } else if (avail >= 10 * unit) view.notesTries = 0;
     var cardH = Math.max(6 * unit, Math.floor(avail / rows - 1.6 * unit));
     for (var i = 0; i < slice.length; i++) {
       var n = slice[i];
