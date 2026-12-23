@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1600 900">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b1236"/><stop offset="0.7" stop-color="#3b1a33"/><stop offset="1" stop-color="#22101d"/></linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#ffd36b" stop-opacity="0.75"/><stop offset="1" stop-color="#ffb347" stop-opacity="0"/></radialGradient>
+    <linearGradient id="flame" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#ff7a1a"/><stop offset="0.55" stop-color="#ffc93c"/><stop offset="1" stop-color="#fff4c2"/></linearGradient>
+    <linearGradient id="clay" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d9693a"/><stop offset="1" stop-color="#8f3a1c"/></linearGradient>
+    <g id="diya">
+      <ellipse cx="0" cy="-40" rx="220" ry="220" fill="url(#glow)"/>
+      <path d="M-150 0 C-120 90 120 90 150 0 Z" fill="url(#clay)"/>
+      <path d="M-150 0 Q0 -26 150 0 Q0 22 -150 0 Z" fill="#6e2a12"/>
+      <path d="M150 0 L205 -18 L170 14 Z" fill="#b24c22"/>
+      <path d="M-100 40 Q0 62 100 40" stroke="#ffd36b" stroke-width="6" fill="none" stroke-linecap="round"/>
+      <circle cx="-60" cy="58" r="7" fill="#ffd36b"/><circle cx="0" cy="66" r="7" fill="#ffd36b"/><circle cx="60" cy="58" r="7" fill="#ffd36b"/>
+      <path d="M190 -22 C160 -70 186 -120 196 -150 C214 -112 236 -70 204 -22 Z" fill="url(#flame)"/>
+    </g>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg)"/>
+  <g fill="none" stroke="#f3c969" stroke-opacity="0.16" stroke-width="3">
+    <circle cx="800" cy="300" r="120"/><circle cx="800" cy="300" r="190"/><circle cx="800" cy="300" r="260"/>
+    <path d="M800 40 L860 300 L800 560 L740 300 Z"/><path d="M540 300 L800 240 L1060 300 L800 360 Z"/>
+  </g>
+  <rect y="690" width="1600" height="210" fill="#1a0c16"/>
+  <use href="#diya" xlink:href="#diya" transform="translate(360 700)"/>
+  <use href="#diya" xlink:href="#diya" transform="translate(800 720) scale(1.12)"/>
+  <use href="#diya" xlink:href="#diya" transform="translate(1240 700)"/>
+</svg>
