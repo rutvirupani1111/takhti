@@ -42,7 +42,9 @@ p { margin: 0; }
 [hidden] { display: none !important; }
 
 :focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; border-radius: 6px; }
-.bar :focus-visible, .dark :focus-visible { outline-color: #f5c542; }
+.bar :focus-visible, .dark :focus-visible, .preview :focus-visible { outline-color: #f5c542; }
+/* Headings and main get focus from the router so screen readers announce the new screen; no ring there. */
+h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus, main:focus { outline: none; }
 
 .skip { position: absolute; left: 8px; top: -60px; background: var(--card); color: var(--ink); padding: 10px 14px; border-radius: 8px; z-index: 100; font-weight: 600; }
 .skip:focus { top: 8px; }
@@ -72,6 +74,7 @@ p { margin: 0; }
 /* ---------- layout ---------- */
 main { display: block; max-width: 1160px; margin: 0 auto; padding: 16px 14px calc(var(--nav-h) + 32px); outline: none; }
 main.narrow { max-width: 520px; }
+@media (min-width: 600px) and (max-width: 979px) { main:not(.narrow) { max-width: 720px; padding-left: 20px; padding-right: 20px; } }
 .stack > * + * { margin-top: 14px; }
 .stack-lg > * + * { margin-top: 22px; }
 .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -119,6 +122,8 @@ input[type=text], input[type=email], input[type=password], input[type=time], inp
   background: #fff; color: var(--ink); font-size: 17px;
 }
 textarea { min-height: 96px; resize: vertical; line-height: 1.45; }
+/* A field that gets focus scrolls clear of the sticky top bar, with its label and error in view. */
+input, select, textarea, .field, .card { scroll-margin-top: 88px; }
 select { appearance: none; -webkit-appearance: none; padding-right: 36px; background-image: linear-gradient(45deg, transparent 50%, var(--ink) 50%), linear-gradient(135deg, var(--ink) 50%, transparent 50%); background-position: calc(100% - 20px) 52%, calc(100% - 14px) 52%; background-size: 6px 6px; background-repeat: no-repeat; }
 input:focus, select:focus, textarea:focus { border-color: var(--primary); }
 input[aria-invalid=true], textarea[aria-invalid=true], select[aria-invalid=true] { border-color: var(--danger); }
@@ -136,12 +141,13 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .seg span { display: flex; align-items: center; justify-content: center; text-align: center; min-height: 48px; padding: 8px 12px; border: 1.5px solid var(--line-strong); border-radius: 10px; background: #fff; cursor: pointer; font-weight: 600; line-height: 1.2; }
 .seg input:checked + span { border-color: var(--primary); background: #e7efe9; box-shadow: inset 0 0 0 1.5px var(--primary); }
 .seg input:focus-visible + span { outline: 3px solid var(--ink); outline-offset: 2px; }
+.seg.seg-tight label { flex: 1 1 0; min-width: 0; }
 
 /* colour swatches */
-.swatches { display: flex; flex-wrap: wrap; gap: 10px; }
+.swatches { display: flex; flex-wrap: wrap; gap: 6px; }
 .swatches label { position: relative; }
 .swatches input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-.swatches span { display: block; width: 46px; height: 46px; border-radius: 50%; border: 2px solid rgba(0, 0, 0, .25); cursor: pointer; }
+.swatches span { display: block; width: 44px; height: 44px; border-radius: 50%; border: 2px solid rgba(0, 0, 0, .25); cursor: pointer; }
 .swatches input:checked + span { box-shadow: 0 0 0 3px #fff, 0 0 0 6px var(--ink); }
 .swatches input:focus-visible + span { outline: 3px solid var(--ink); outline-offset: 6px; }
 
@@ -163,12 +169,34 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .item-title { font-weight: 650; white-space: pre-line; overflow-wrap: anywhere; }
 .item-meta { font-size: 15px; color: var(--ink-2); margin-top: 2px; overflow-wrap: anywhere; }
 .item-actions { display: flex; gap: 4px; flex: none; flex-wrap: wrap; justify-content: flex-end; }
+.row-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; margin-top: 6px; min-height: 44px; }
+/* Icon buttons stay together and move to the next line as a group when the row is too narrow. */
+.icon-group { display: flex; flex-wrap: nowrap; gap: 2px; margin-left: auto; }
+.row-actions .item-meta { margin-top: 0; }
+.row-actions .icon-btn { color: var(--ink-2); }
+.row-actions .icon-btn:active { background: #ebe5d8; }
+.item.is-done .item-title { color: var(--ink-2); }
+.item.is-done .chip-time { color: var(--ink-2); }
+.icon-btn[disabled] { opacity: .35; cursor: default; }
+.slide-chip { flex: none; width: 14px; align-self: stretch; border-radius: 4px; border: 1px solid rgba(0,0,0,.2); min-height: 24px; }
+.slide-row.is-off .item-title, .slide-row.is-off .item-meta { color: var(--ink-2); }
+.price { display: inline-block; margin-left: 8px; padding: 0 8px; border-radius: 8px; background: var(--turmeric-soft); color: #5c3f00; font-weight: 750; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.switch-inline { min-height: 44px; justify-content: flex-start; gap: 10px; font-size: 15px; font-weight: 600; color: var(--ink-2); }
+.switch-inline .grow { flex: none; }
 .empty { color: var(--ink-2); padding: 8px 0; }
 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #9aa39e; margin-right: 6px; vertical-align: 1px; }
 .dot.on { background: #2e9b5b; }
 .badge { display: inline-block; font-size: 14px; font-weight: 700; border-radius: 999px; padding: 2px 10px; background: var(--turmeric-soft); color: #5c3f00; }
 .badge.ok { background: var(--ok-soft); color: var(--ok); }
-.chip-time { flex: none; min-width: 84px; font-weight: 750; font-variant-numeric: tabular-nums; }
+.chip-time { flex: none; min-width: 84px; font-weight: 750; font-variant-numeric: tabular-nums; white-space: nowrap; }
+html[lang=hi] .chip-time, html[lang=gu] .chip-time { min-width: 108px; }
+/* A reminder's buttons get their own line, under the text where there is room for it. */
+.rem-row { flex-wrap: wrap; }
+.rem-row > .row-actions { flex: 1 1 100%; margin-top: 0; }
+@media (min-width: 400px) {
+  .rem-row > .row-actions { margin-left: 96px; }
+  html[lang=hi] .rem-row > .row-actions, html[lang=gu] .rem-row > .row-actions { margin-left: 120px; }
+}
 .note-dot { flex: none; width: 14px; height: 14px; border-radius: 4px; margin-top: 6px; border: 1px solid rgba(0,0,0,.2); }
 
 /* note colours (shared with TV) */
@@ -184,6 +212,16 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .banner { border-radius: var(--radius); padding: 12px 14px; background: var(--turmeric-soft); border: 1px solid #edd189; }
 .banner p { font-weight: 600; }
 .banner .btn-row { margin-top: 10px; }
+.demo-bar .demo-text { font-weight: 600; }
+.demo-bar .demo-kind { margin-top: 10px; }
+.demo-bar .demo-kind .label { font-size: 15px; }
+@media (min-width: 980px) {
+  .demo-bar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 24px; padding: 14px 18px; }
+  .demo-bar .demo-text { flex: 1 1 100%; }
+  .demo-bar .demo-kind { flex: 0 1 420px; margin-top: 0; }
+  .demo-bar .demo-btns { flex: 0 0 auto; margin: 0 0 0 auto; }
+  .demo-bar .demo-btns > .btn { flex: 0 0 auto; min-width: 150px; }
+}
 .layout { display: block; }
 .preview { background: #0d1511; border-radius: 16px; padding: 8px; box-shadow: var(--shadow); }
 .preview-frame { position: relative; width: 100%; padding-top: 56.25%; border-radius: 10px; overflow: hidden; background: #121d18; }
@@ -230,6 +268,7 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; }
 .photo-grid button { position: relative; padding: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #e9e3d6; cursor: pointer; aspect-ratio: 1 / 1; min-height: 96px; }
 .photo-grid img { width: 100%; height: 100%; object-fit: cover; }
+.photo-grid .empty { grid-column: 1 / -1; }
 .photo-grid .cap { position: absolute; left: 0; right: 0; bottom: 0; background: rgba(15, 22, 19, .78); color: #fff; font-size: 13px; padding: 3px 6px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* answer card */
@@ -243,6 +282,7 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 /* hero on the welcome screen */
 .welcome { text-align: left; }
 .welcome .mark { width: 64px; height: 64px; }
+.welcome .card h2 { font-size: 19px; }
 
 /* toast */
 .toast {

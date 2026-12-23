@@ -314,6 +314,24 @@
     return svg;
   }
 
+  // A code typed here leads to the connect screen, which asks the person to sign in first.
+  function codeCard() {
+    var codeIn = h('input', { type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', pattern: '[0-9]*', maxlength: 7, class: 'code-input', placeholder: '000000' });
+    codeIn.addEventListener('input', function () { var v = codeIn.value.replace(/\D/g, '').slice(0, 6); if (v !== codeIn.value) codeIn.value = v; });
+    var f = field(t('tv_code'), codeIn);
+    var btn = h('button', { class: 'btn btn-2 btn-block', type: 'submit', text: t('btn_continue') });
+    var form = h('form', { class: 'card stack', novalidate: true, 'aria-labelledby': 'code-h' },
+      h('h2', { id: 'code-h', text: t('code_title') }), h('p', { class: 'muted', text: t('code_help') }), f, btn);
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var c = codeIn.value.replace(/\D/g, '');
+      if (c.length !== 6) { showFieldErr(f, t('v_code')); codeIn.focus(); return; }
+      showFieldErr(f, '');
+      go('#/pair/' + c);
+    });
+    return form;
+  }
+
   function viewWelcome() {
     mount(t('welcome_title'), h('div', { class: 'stack-lg welcome' },
       brandMark(),
@@ -321,7 +339,8 @@
       h('div', { class: 'stack' },
         h('a', { class: 'btn btn-block', href: '#/signin', text: t('sign_in') }),
         h('a', { class: 'btn btn-2 btn-block', href: '#/signup', text: t('sign_up') }),
-        h('a', { class: 'btn btn-turmeric btn-block', href: '#/demo', text: t('try_demo') }))
+        h('a', { class: 'btn btn-turmeric btn-block', href: '#/demo', text: t('try_demo') })),
+      codeCard()
     ), true);
   }
 
@@ -507,7 +526,8 @@
     }
     moreBtn.addEventListener('click', load);
     mount(t('your_boards'), h('div', { class: 'stack-lg' },
-      h('div', { class: 'row-between' }, h('h1', { text: t('your_boards') }), h('a', { class: 'btn btn-small', href: '#/new' }, icon('i-plus'), t('new_board'))),
+      h('h1', { text: t('your_boards') }),
+      h('div', { class: 'btn-row' }, h('a', { class: 'btn', href: '#/new' }, icon('i-plus'), t('new_board')), h('a', { class: 'btn btn-2', href: '#/pair/' }, icon('i-tv'), t('connect_tv'))),
       h('div', { class: 'card' }, list, moreBtn)), true);
     load();
   }
@@ -527,6 +547,9 @@
         setBusy(btn, false);
         if (!r.ok) { applyFieldError(r.data, { boardName: bname }, box); return; }
         app.boards.push({ id: r.data.board.id, name: r.data.board.name, kind: r.data.board.kind, role: 'owner' });
+        // Someone who typed a TV code before they had a board goes back to connecting that TV.
+        var back = sessionStorage.getItem('tk_return') || '';
+        if (back.indexOf('#/pair/') === 0) { sessionStorage.removeItem('tk_return'); location.hash = back; return; }
         location.hash = '#/b/' + r.data.board.id + '/tvs';
       });
     });
@@ -555,7 +578,7 @@
       sessionStorage.setItem('tk_return', '#/pair/' + code);
       mount(t('pair_title'), h('div', { class: 'stack-lg' },
         h('h1', { text: t('pair_title') }), h('p', { class: 'muted', text: t('pair_signin') }),
-        code ? h('p', { class: 'code-box', text: code }) : null,
+        code ? h('p', { class: 'code-box', text: code.slice(0, 3) + ' ' + code.slice(3), 'aria-label': t('tv_code') + ': ' + code.split('').join(' ') }) : null,
         h('a', { class: 'btn btn-block', href: '#/signin', text: t('sign_in') }),
         h('a', { class: 'btn btn-2 btn-block', href: '#/signup', text: t('sign_up') })), true);
       return;
@@ -570,7 +593,7 @@
     boardSel.addEventListener('change', renderForm);
     mount(t('pair_title'), h('div', { class: 'stack-lg' },
       h('h1', { text: t('pair_title') }),
-      app.boards.length > 1 ? field(t('pair_pick'), boardSel) : null, box), true);
+      app.boards.length > 1 ? field(t('pair_pick'), boardSel) : h('p', { class: 'muted', dir: 'auto', text: t('pair_board', { board: app.boards[0].name }) }), box), true);
     renderForm();
   }
 
@@ -878,13 +901,16 @@
     });
     var own = h('a', { class: 'btn btn-small', href: app.me ? '#/new' : '#/signup', text: t('demo_own') });
     var kindSel = seg('demokind', [['home', t('kind_home')], ['shop', t('kind_shop')]], B.info.kind);
+    kindSel.setAttribute('aria-labelledby', 'demo-for');
     kindSel.addEventListener('change', function () {
       var k = kindSel.getValue();
-      api('POST', '/api/boards/' + B.id, { kind: k }).then(function (r) { if (!r.ok) toast(errText(r.data), true); });
+      api('POST', '/api/boards/' + B.id, { kind: k }).then(function (r) {
+        if (!r.ok) { toast(errText(r.data), true); kindSel.querySelector('input[value="' + B.info.kind + '"]').checked = true; }
+      });
     });
-    return h('div', { class: 'banner stack', role: 'note' }, h('p', { text: t('demo_banner') }),
-      h('div', { class: 'field' }, h('p', { class: 'label', text: t('demo_for') }), kindSel),
-      h('div', { class: 'btn-row' }, again, own));
+    return h('div', { class: 'banner demo-bar', role: 'note' }, h('p', { class: 'demo-text', text: t('demo_banner') }),
+      h('div', { class: 'field demo-kind' }, h('p', { class: 'label', id: 'demo-for', text: t('demo_for') }), kindSel),
+      h('div', { class: 'btn-row demo-btns' }, again, own));
   }
 
   function previewPanel() {
@@ -954,7 +980,8 @@
     clear(head);
     document.title = B.info.name + ' · Takhti';
     var live = h('p', { class: 'live', id: 'live', role: 'status' });
-    head.appendChild(h('div', { class: 'grow' }, h('h1', { text: B.info.name }), h('p', { class: 'muted small', text: (B.info.kind === 'shop' ? t('shop_board') : t('home_board')) + (B.role ? ' · ' + (B.role === 'owner' ? t('role_owner') : t('role_member')) : '') })));
+    var role = B.demo ? t('demo_tag') : (B.role === 'owner' ? t('role_owner') : B.role ? t('role_member') : '');
+    head.appendChild(h('div', { class: 'grow' }, h('h1', { dir: 'auto', text: B.info.name }), h('p', { class: 'muted small', text: (B.info.kind === 'shop' ? t('shop_board') : t('home_board')) + (role ? ' · ' + role : '') })));
     head.appendChild(live);
     setLive(B.live);
   }
@@ -1050,7 +1077,10 @@
       var today = todayYmd();
       rs.forEach(function (r) {
         var done = r.done === today;
-        var doneBtn = h('button', { class: 'btn btn-small ' + (done ? 'btn-2' : ''), type: 'button', text: done ? t('rem_undone') : t('rem_done') });
+        // Marking a reminder done is a quiet action; once done, the badge says so and the button undoes it.
+        var doneBtn = done
+          ? h('button', { class: 'btn btn-ghost btn-small', type: 'button', 'aria-label': t('rem_undone') + ': ' + r.text }, icon('i-undo'), t('rem_undone'))
+          : h('button', { class: 'btn btn-2 btn-small', type: 'button', 'aria-label': t('rem_done') + ': ' + r.text }, icon('i-check'), t('rem_done'));
         doneBtn.addEventListener('click', function () { act('/reminders/' + r.id, { done: done ? null : today }, doneBtn); });
         var edit = h('button', { class: 'icon-btn', type: 'button', 'aria-label': t('edit') + ': ' + r.text }, icon('i-edit'));
         edit.addEventListener('click', function () { reminderForm(r); });
@@ -1058,12 +1088,11 @@
         del.addEventListener('click', function () {
           confirmBox(t('delete') + '?', r.text, t('delete'), true).then(function (ok) { if (ok) act('/reminders/' + r.id + '/delete', {}, null, t('removed')); });
         });
-        ul.appendChild(h('li', { class: 'item' },
+        ul.appendChild(h('li', { class: 'item rem-row' + (done ? ' is-done' : '') },
           h('span', { class: 'chip-time', text: hhmmLabel(r.time) }),
           h('div', { class: 'item-body' }, h('p', { class: 'item-title', dir: 'auto', text: r.text }),
-            h('p', { class: 'item-meta' }, r.date ? t('rem_on', { date: dateLabel(r.date) }) : t('rem_daily'), done ? ' · ' : '', done ? h('span', { class: 'badge ok', text: t('rem_done_badge') }) : null),
-            h('div', { class: 'row' }, doneBtn)),
-          h('div', { class: 'item-actions' }, edit, del)));
+            h('p', { class: 'item-meta' }, r.date ? t('rem_on', { date: dateLabel(r.date) }) : t('rem_daily'), done ? ' · ' : '', done ? h('span', { class: 'badge ok', text: t('rem_done_badge') }) : null)),
+          h('div', { class: 'row-actions' }, doneBtn, h('span', { class: 'grow' }), edit, del)));
       });
     });
     var addBtn = h('button', { class: 'btn btn-2 btn-small', type: 'button' }, icon('i-plus'), t('rem_add'));
@@ -1125,15 +1154,16 @@
       var ns = B.st.notes;
       if (!ns.length) { ul.appendChild(h('li', { class: 'empty', text: t('notes_empty') })); return; }
       ns.forEach(function (n) {
-        var edit = h('button', { class: 'icon-btn', type: 'button', 'aria-label': t('edit') }, icon('i-edit'));
+        var short = Array.from(n.text).slice(0, 40).join('');
+        var edit = h('button', { class: 'icon-btn', type: 'button', 'aria-label': t('edit') + ': ' + short }, icon('i-edit'));
         edit.addEventListener('click', function () { noteForm(n); });
-        var del = h('button', { class: 'icon-btn', type: 'button', 'aria-label': t('delete') }, icon('i-trash'));
+        var del = h('button', { class: 'icon-btn', type: 'button', 'aria-label': t('delete') + ': ' + short }, icon('i-trash'));
         del.addEventListener('click', function () {
           confirmBox(t('delete') + '?', n.text, t('delete'), true).then(function (ok) { if (ok) act('/notes/' + n.id + '/delete', {}, null, t('removed')); });
         });
         ul.appendChild(h('li', { class: 'item' }, h('span', { class: 'note-dot c-' + n.color, 'aria-hidden': 'true' }),
-          h('div', { class: 'item-body' }, h('p', { class: 'item-title', dir: 'auto', text: n.text }), n.by ? h('p', { class: 'item-meta', text: t('by', { name: n.by }) }) : null),
-          h('div', { class: 'item-actions' }, edit, del)));
+          h('div', { class: 'item-body' }, h('p', { class: 'item-title', dir: 'auto', text: n.text }),
+            h('div', { class: 'row-actions' }, h('p', { class: 'item-meta grow', dir: 'auto', text: n.by ? t('by', { name: n.by }) : '' }), edit, del))));
       });
     });
     var addBtn = h('button', { class: 'btn btn-2 btn-small', type: 'button' }, icon('i-plus'), t('note_add'));
@@ -1261,6 +1291,7 @@
       colors.appendChild(h('label', { title: t(ink[1]) }, input, h('span', { class: ink[2] })));
     });
     var sizes = seg('inkw', WIDTHS.map(function (w) { return [String(w[0]), t(w[1])]; }), '8');
+    sizes.className = 'seg seg-tight';
     sizes.addEventListener('change', function () { width = Number(sizes.getValue()); });
     var undo = h('button', { class: 'btn btn-2', type: 'button' }, icon('i-undo'), t('undo'));
     undo.addEventListener('click', function () { act('/drawing/undo', {}, undo); });
@@ -1433,16 +1464,16 @@
         edit.addEventListener('click', function () { slideForm(s); });
         var del = h('button', { class: 'icon-btn', type: 'button', 'aria-label': t('delete') + ': ' + s.title }, icon('i-trash'));
         del.addEventListener('click', function () { confirmBox(t('delete') + '?', s.title, t('delete'), true).then(function (ok) { if (ok) act('/slides/' + s.id + '/delete', {}, null, t('removed')); }); });
-        var onSw = switchRow(t('slide_on'), s.on !== false, function (v, input) {
+        var onSw = switchRow(t('slide_show'), s.on !== false, function (v, input) {
           act('/slides/' + s.id, { on: v }).then(function (d) { if (!d) input.checked = !v; });
         });
-        ul.appendChild(h('li', { class: 'stack' },
-          h('div', { class: 'item' }, h('span', { class: 'note-dot s-' + s.color, 'aria-hidden': 'true' }),
-            h('div', { class: 'item-body' }, h('p', { class: 'item-title', dir: 'auto', text: s.title + (s.price ? '  ' + s.price : '') }),
-              s.body ? h('p', { class: 'item-meta', dir: 'auto', text: s.body }) : null,
-              s.on === false ? h('p', null, h('span', { class: 'badge', text: t('slide_hidden') })) : null),
-            h('div', { class: 'item-actions' }, up, down, edit, del)),
-          onSw));
+        onSw.className = 'switch switch-inline';
+        onSw.input.setAttribute('aria-label', t('slide_on') + ': ' + s.title);
+        ul.appendChild(h('li', { class: 'item slide-row' + (s.on === false ? ' is-off' : '') }, h('span', { class: 'slide-chip s-' + s.color, 'aria-hidden': 'true' }),
+          h('div', { class: 'item-body' },
+            h('p', { class: 'item-title', dir: 'auto' }, s.title, s.price ? h('span', { class: 'price', dir: 'auto', text: s.price }) : null),
+            s.body ? h('p', { class: 'item-meta', dir: 'auto', text: s.body }) : null,
+            h('div', { class: 'row-actions' }, onSw, s.on === false ? h('span', { class: 'badge', text: t('slide_hidden') }) : null, h('span', { class: 'icon-group' }, up, down, edit, del)))));
       });
     });
     var addBtn = h('button', { class: 'btn btn-2 btn-small', type: 'button' }, icon('i-plus'), t('slide_add'));
@@ -1482,9 +1513,11 @@
     return section('upi', h('section', { class: 'card stack' }), function (b) {
       b.appendChild(h('h2', { text: t('upi_title') }));
       var upi = B.st.board.upi;
-      if (upi && !upi.sample) b.appendChild(h('p', { text: t('upi_on', { id: upi.id }) }));
-      else b.appendChild(h('p', { class: 'muted', text: B.demo ? t('upi_demo') : t('upi_none') }));
-      if (B.role === 'owner') b.appendChild(h('a', { class: 'btn btn-2 btn-small', href: '#/b/' + B.id + '/settings', text: t('tab_settings') }));
+      var owner = B.role === 'owner';
+      var has = upi && !upi.sample;
+      if (has) b.appendChild(h('p', { text: t('upi_on', { id: upi.id }) }));
+      else b.appendChild(h('p', { class: 'muted', text: B.demo ? t('upi_demo') : owner ? t('upi_none_owner') : t('upi_none') }));
+      if (owner) b.appendChild(h('a', { class: 'btn btn-2 btn-small', href: '#/b/' + B.id + '/settings', text: has ? t('upi_change') : t('upi_add') }));
     });
   }
 
@@ -1502,12 +1535,14 @@
     var copy = h('button', { class: 'btn btn-2 btn-small', type: 'button' }, icon('i-copy'), t('copy_address'));
     copy.addEventListener('click', function () { copyText('https://' + TV_ADDRESS); });
     codeIn.addEventListener('input', function () { var v = codeIn.value.replace(/\D/g, '').slice(0, 6); if (v !== codeIn.value) codeIn.value = v; });
+    // With the code already known (from the TV's QR or typed earlier), the TV is open; skip the how-to.
+    var known = /^\d{6}$/.test(code || '');
     var form = h('form', { class: 'stack', novalidate: true },
-      h('ol', { class: 'steps' },
+      known ? cf : h('ol', { class: 'steps' },
         h('li', { class: 'stack' }, h('p', { text: t('connect_step1') }), h('p', { class: 'addr', text: TV_ADDRESS }), copy),
         h('li', { class: 'stack' }, h('p', { text: t('connect_step2') }), cf)),
       box, nf, field(t('tv_shows'), mode), field(t('tv_lang'), lang), btn,
-      h('p', null, h('a', { href: '/help#browser', text: t('no_browser') })));
+      known ? null : h('p', null, h('a', { href: '/help#browser', text: t('no_browser') })));
     form.addEventListener('submit', function (e) {
       e.preventDefault();
       showFieldErr(cf, ''); showFieldErr(nf, ''); formError(box, '');
