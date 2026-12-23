@@ -97,6 +97,8 @@ export function text(value, field, { min = 0, max, lines = false } = {}) {
   let s = value.normalize('NFC').replace(CONTROL, '').replace(/\r\n?/g, '\n');
   s = lines ? s.replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n') : s.replace(/\s+/g, ' ');
   s = s.trim();
+  // Text made only of invisible joiners or spaces counts as empty.
+  if (!/[^\s\u200B-\u200D\u2060\u00AD\u034F]/.test(s)) s = '';
   const n = charCount(s);
   if (n < min) throw badInput(field, min <= 1 ? 'required' : 'short', { min, max });
   if (max !== undefined && n > max) throw badInput(field, 'long', { min, max });
@@ -110,7 +112,7 @@ export function oneOf(value, field, list, fallback) {
 }
 
 export function int(value, field, min, max) {
-  const n = typeof value === 'number' ? value : Number.parseInt(value, 10);
+  const n = typeof value === 'number' ? value : (typeof value === 'string' && /^-?\d{1,6}$/.test(value.trim()) ? Number(value.trim()) : NaN);
   if (!Number.isInteger(n) || n < min || n > max) throw badInput(field, 'number', { min, max });
   return n;
 }

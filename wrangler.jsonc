@@ -25,6 +25,13 @@
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["BoardRoom", "PairRoom", "Hasher"] }
   ],
+  // Per-location flood guard for every /api/ request (Cloudflare's rate limiting binding, free plan).
+  // The sign-in, reset, pairing, demo and AI limits that must hold everywhere are kept in Neon.
+  "unsafe": {
+    "bindings": [
+      { "name": "FLOOD", "type": "ratelimit", "namespace_id": "7341", "simple": { "limit": 600, "period": 60 } }
+    ]
+  },
   "vars": {
     "APP_ORIGIN": "https://takhti.rutvi-rupani-2024.workers.dev"
   },

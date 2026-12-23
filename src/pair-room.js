@@ -36,6 +36,7 @@ export class PairRoom {
     if (path === '/ws') {
       if (request.headers.get('Upgrade') !== 'websocket') return json({ error: 'upgrade' }, 426);
       if (!rec || !safeEqual(rec.secretHash, url.searchParams.get('h') || '')) return json({ error: 'unknown' }, 404);
+      if (this.ctx.getWebSockets('tv').length >= 4) return json({ error: 'busy' }, 429);
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
       this.ctx.acceptWebSocket(server, ['tv']);
@@ -53,6 +54,7 @@ export class PairRoom {
     try { body = await request.json(); } catch { /* empty body */ }
 
     if (path === '/reserve') {
+      if (!/^[0-9a-f]{64}$/.test(String(body.secretHash || ''))) return json({ error: 'bad' }, 400);
       if (rec) return json({ error: 'busy' }, 409);
       rec = { secretHash: String(body.secretHash), expiresAt: now + WAIT_MS, status: 'waiting', ua: String(body.ua || '').slice(0, 200) };
       await this.ctx.storage.put('rec', rec);
@@ -80,6 +82,7 @@ export class PairRoom {
     }
 
     if (path === '/deliver') {
+      if (typeof body.token !== 'string' || body.token.length > 200) return json({ error: 'bad' }, 400);
       if (!rec || rec.status !== 'claiming') return json({ error: 'code_expired' }, 404);
       rec.status = 'paired';
       rec.token = String(body.token);

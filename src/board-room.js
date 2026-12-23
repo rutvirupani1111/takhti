@@ -14,6 +14,15 @@ export const LIMITS = {
   photoBytes: 1500000, totalPhotoBytes: 40000000,
   strokes: 300, strokePoints: 1500, totalPoints: 60000,
 };
+// Changes a board may make per hour and per day (UTC). Every saved change, stroke and photo counts.
+// This keeps one board, or one abusive demo visitor, from using up the free plan's daily writes for everyone.
+export const BUDGET = { board: { hour: 600, day: 4000 }, demo: { hour: 150, day: 400 } };
+const PER_ACTOR_MINUTE = 60; // saved changes per person per minute
+const SOCKETS_PER_USER = 12; // open phone or preview connections per person per board
+const SOCKETS_PER_SCREEN = 3;
+const SOCKET_HOURS = 2; // phone connections are re-checked against the database at least this often
+const SEEN_WRITE_MS = 5 * 60 * 1000; // a TV's "last seen" time is saved at most this often
+const DEDUPE_MS = 15000; // the same note, reminder or slide added again this soon is a double tap
 export const NOTE_COLORS = ['yellow', 'green', 'blue', 'pink', 'white'];
 export const SLIDE_COLORS = ['slate', 'turmeric', 'red', 'green', 'blue', 'white'];
 export const INK = ['#F4F1E8', '#F5C542', '#FF8A80', '#7FC8F8', '#9BE08F', '#FFB74D'];
@@ -32,6 +41,10 @@ const SCHEMA = [
 
 function json(body, status = 200, headers = {}) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', ...headers } });
+}
+
+function tooMany(wait, message) {
+  return new ApiError(429, 'slow_down', message || `Too many changes on this board. Please wait ${Math.max(1, Math.ceil(wait / 60))} minutes and try again.`, { wait });
 }
 
 function decodeHeader(request, name) {
@@ -79,17 +92,23 @@ export class BoardRoom {
     this.limits = new Map(); // actor -> { start, n }
     this.sockLimits = new Map(); // connection id -> { start, n }
     this.urls = new Map(); // photo id -> signed url
+    this.seenWrites = new Map(); // screen id -> when its "last seen" was last saved
+    this.budgetState = null;
+    this.budgetDirty = 0;
     this.qr = null;
-    this.schema();
+    // A board's tables are made only by /init. A request for an id that was never a board (or was
+    // deleted) finds no tables and gets a 404, without creating anything.
+    try { this.sql.exec('SELECT 1 FROM meta LIMIT 1'); this.ready = true; } catch { this.ready = false; }
     if (typeof WebSocketRequestResponsePair !== 'undefined') {
       ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
     }
   }
 
-  schema() { for (const s of SCHEMA) this.sql.exec(s); }
+  schema() { for (const s of SCHEMA) this.sql.exec(s); this.ready = true; }
   q(sql, ...args) { return this.sql.exec(sql, ...args).toArray(); }
 
   meta(k, fallback = null) {
+    if (!this.ready) return fallback;
     const r = this.q('SELECT v FROM meta WHERE k = ?', k)[0];
     if (!r) return fallback;
     try { return JSON.parse(r.v); } catch { return fallback; }
@@ -213,7 +232,42 @@ export class BoardRoom {
 
   broadcast(obj, tag, except) {
     const msg = JSON.stringify(obj);
-    for (const ws of this.ctx.getWebSockets(tag)) if (ws !== except) this.send(ws, msg);
+    const now = Date.now();
+    for (const ws of this.ctx.getWebSockets(tag)) {
+      if (ws === except) continue;
+      if (this.expired(ws, now)) continue;
+      this.send(ws, msg);
+    }
+  }
+
+  // A phone connection older than SOCKET_HOURS is closed; the phone reconnects and its access is checked again.
+  expired(ws, now = Date.now()) {
+    const att = ws.deserializeAttachment() || {};
+    if (!att.exp || att.exp > now) return false;
+    try { ws.close(4401, 'check again'); } catch { /* closed */ }
+    return true;
+  }
+
+  // The reply for a change that did not need saving: the board as it is now, without a new version.
+  current(fields) {
+    return Object.assign({ t: 'patch', v: this.meta('ver', 0), now: Date.now() }, fields);
+  }
+
+  // Counts saved changes against the board's hourly and daily budget. Throws 429 when one is used up.
+  spend(n = 1) {
+    const now = Date.now();
+    const h = Math.floor(now / 3600000);
+    const d = Math.floor(now / 86400000);
+    const b = this.budgetState || (this.budgetState = this.meta('budget', null) || { h, hn: 0, d, dn: 0 });
+    if (b.h !== h) { b.h = h; b.hn = 0; }
+    if (b.d !== d) { b.d = d; b.dn = 0; }
+    const lim = this.meta('demo', null) ? BUDGET.demo : BUDGET.board;
+    if (b.hn + n > lim.hour) throw tooMany(Math.ceil(((h + 1) * 3600000 - now) / 1000));
+    if (b.dn + n > lim.day) throw tooMany(Math.ceil(((d + 1) * 86400000 - now) / 1000));
+    b.hn += n;
+    b.dn += n;
+    this.budgetDirty += n;
+    if (this.budgetDirty >= 10) { this.setMeta('budget', b); this.budgetDirty = 0; }
   }
 
   patch(fields) {
@@ -234,8 +288,13 @@ export class BoardRoom {
     const path = url.pathname;
     try {
       if (path === '/init') return await this.init(await request.json());
+      // Board-wide calls from the Worker. They also succeed on an empty board, so a retry is always safe.
+      if (path === '/wipe') { if (this.ready) await this.wipeAll(4004, 'board_deleted'); return json({ ok: true }); }
       const board = this.board();
-      if (!board) return json({ error: 'no_board', message: 'This board no longer exists.' }, 404);
+      if (!board) {
+        if (path === '/kick' || path === '/drop') return json({ ok: true });
+        return json({ error: 'no_board', message: 'This board no longer exists.' }, 404);
+      }
 
       // Demo boards check the visitor's secret here, since the Worker keeps no record of them.
       const demo = this.meta('demo', null);
@@ -250,41 +309,49 @@ export class BoardRoom {
         }
       }
 
+      // The board's name, kind and UPI ID come only from the Worker's own signed-in calls (they carry
+      // x-actor too). A TV connection never carries x-actor, so it can never change them.
       const sync = decodeHeader(request, 'x-board');
-      if (sync && sync.id === board.id) this.syncBoard(sync);
+      if (sync && sync.id === board.id && request.headers.get('x-actor') && request.headers.get('x-role') !== 'screen') this.syncBoard(sync);
 
       if (path === '/ws') return await this.upgrade(request, url);
       if (path.startsWith('/photo/') && request.method === 'GET') return await this.servePhoto(path.slice(7), url.searchParams.get('k') || '');
-      if (path === '/screen/auth') return await this.screenAuth((await request.json()).token);
-      if (path === '/screen/forget') return await this.screenForget((await request.json()).token);
+      if (path === '/screen/auth') return await this.screenAuth((await this.body(request)).token);
+      if (path === '/screen/forget') return await this.screenForget((await this.body(request)).token);
       if (path === '/state') return json(await this.state({ role: 'member' }));
       if (path === '/screens' && request.method === 'GET') return json({ screens: this.screens() });
       if (path === '/photos' && request.method === 'GET') return json(await this.photoPage(url));
       if (path === '/sync') return json({ ok: true, board: this.boardOut() });
-      if (path === '/wipe') { await this.wipeAll(4004, 'board_deleted'); return json({ ok: true }); }
-      if (path === '/kick') return json(await this.kick((await request.json()).userId));
-      if (path === '/demo/reset') return json(await this.demoReset());
+      if (path === '/kick') return json(await this.kick((await this.body(request)).userId));
+      if (path === '/drop') return json(this.drop((await this.body(request)).userId));
+      if (path === '/demo/reset' && demo) return json(await this.demoReset());
       if (path === '/demo/end' && demo) { await this.wipeAll(4004, 'demo_ended'); return json({ ok: true }); }
 
       const actor = decodeHeader(request, 'x-actor');
       if (!actor || !actor.id) return json({ error: 'forbidden', message: 'Sign in again.' }, 403);
-      if (!this.allow(actor.id)) return json({ error: 'slow_down', message: 'Too many changes at once. Wait a minute and try again.' }, 429, { 'Retry-After': '60' });
+      if (!this.allow(actor.id)) throw tooMany(60, 'Too many changes at once. Wait a minute and try again.');
 
+      // A retried request (same x-request-id from the same person) gets the first answer, not a second change.
       const rid = request.headers.get('x-request-id');
-      if (rid) {
-        const seen = this.recent.get(rid);
-        if (seen) return json(seen.body, seen.status, { 'x-replayed': '1' });
+      const key = rid ? actor.id + '|' + rid : '';
+      if (key) {
+        const seen = this.recent.get(key);
+        if (seen && Date.now() - seen.at < 600000) return json(seen.body, seen.status, { 'x-replayed': '1' });
       }
       let result;
       if (path === '/photos' && request.method === 'POST') result = await this.addPhoto(request, actor);
       else result = await this.op(path, request.method === 'POST' ? await this.body(request) : {}, actor);
       const out = json(result.body, result.status || 200);
-      if (rid) this.remember(rid, result.status || 200, result.body);
+      if (key) this.remember(key, result.status || 200, result.body);
       return out;
     } catch (err) {
-      if (err instanceof ApiError) return json({ error: err.code, message: err.message, ...err.extra }, err.status);
+      if (err instanceof ApiError) {
+        const headers = err.extra && err.extra.wait ? { 'Retry-After': String(err.extra.wait) } : {};
+        return json({ error: err.code, message: err.message, ...err.extra }, err.status, headers);
+      }
+      // Storage limits or a storage fault: say so plainly; the change was not saved.
       console.error('board room error', path, err && err.stack);
-      return json({ error: 'server', message: 'Something went wrong. Please try again.' }, 500);
+      return json({ error: 'db', message: 'We could not save this just now. Please try again.', wait: 5 }, 503, { 'Retry-After': '5' });
     }
   }
 
@@ -301,14 +368,18 @@ export class BoardRoom {
   allow(actorId) {
     const now = Date.now();
     const e = this.limits.get(actorId);
-    if (!e || now - e.start > 60000) { this.limits.set(actorId, { start: now, n: 1 }); return true; }
+    if (!e || now - e.start > 60000) {
+      if (this.limits.size > 500) this.limits.clear();
+      this.limits.set(actorId, { start: now, n: 1 });
+      return true;
+    }
     e.n++;
-    return e.n <= 90;
+    return e.n <= PER_ACTOR_MINUTE;
   }
 
-  remember(rid, status, body) {
+  remember(key, status, body) {
     const now = Date.now();
-    this.recent.set(rid, { at: now, status, body });
+    this.recent.set(key, { at: now, status, body });
     if (this.recent.size > 300) {
       for (const [k, v] of this.recent) { if (now - v.at > 600000 || this.recent.size > 300) this.recent.delete(k); else break; }
     }
@@ -329,6 +400,7 @@ export class BoardRoom {
   async init(body) {
     const b = body.board;
     if (!b || !b.id) return json({ error: 'bad_init' }, 400);
+    if (!this.ready) this.schema();
     const existing = this.board();
     if (existing && existing.id !== b.id) return json({ error: 'conflict' }, 409);
     this.setMeta('board', { id: b.id, name: b.name, kind: b.kind, lang: b.lang, tz: b.tz, upi: b.upi || null });
@@ -354,12 +426,21 @@ export class BoardRoom {
 
   // Start the demo over: sample content back, the visitor's own changes gone. Connected TVs stay connected.
   async demoReset() {
+    const now = Date.now();
+    const day = Math.floor(now / 86400000);
+    const r = this.meta('resets', null);
+    const resets = r && r.d === day ? r : { d: day, n: 0, at: 0 };
+    // A second tap within a few seconds gets the fresh board already made.
+    if (now - resets.at < 4000) return { ok: true, board: this.boardOut() };
+    if (resets.n >= 30) throw tooMany(Math.ceil(((day + 1) * 86400000 - now) / 1000), 'This demo was started again too many times today. Try again tomorrow.');
+    this.spend(10);
     const board = this.board();
     this.sql.exec('DELETE FROM items');
     this.sql.exec('DELETE FROM strokes');
     this.sql.exec('DELETE FROM blobs');
-    this.sql.exec("DELETE FROM meta WHERE k NOT IN ('board', 'demo', 'ver', 'photoKey')");
+    this.sql.exec("DELETE FROM meta WHERE k NOT IN ('board', 'demo', 'ver', 'photoKey', 'budget')");
     this.urls.clear();
+    this.setMeta('resets', { d: day, n: resets.n + 1, at: now });
     this.setMeta('board', Object.assign({}, board, { upi: null }));
     this.seed();
     this.setMeta('msg', null);
@@ -376,9 +457,20 @@ export class BoardRoom {
   }
 
   item(type, id) {
-    const r = this.q('SELECT id, pos, data, created FROM items WHERE id = ? AND type = ?', id, type)[0];
+    const r = this.find(type, id);
     if (!r) throw new ApiError(404, 'gone', 'This was already removed. Refresh to see the latest board.');
-    return { row: r, data: JSON.parse(r.data) };
+    return r;
+  }
+
+  find(type, id) {
+    const r = this.q('SELECT id, pos, data, created FROM items WHERE id = ? AND type = ?', String(id), type)[0];
+    return r ? { row: r, data: JSON.parse(r.data) } : null;
+  }
+
+  // The newest item of a type if it was added in the last few seconds: used to spot a double tap.
+  justAdded(type) {
+    const r = this.q('SELECT id, data, created FROM items WHERE type = ? ORDER BY created DESC LIMIT 1', type)[0];
+    return r && Date.now() - r.created < DEDUPE_MS ? JSON.parse(r.data) : null;
   }
 
   save(id, data) {
@@ -398,40 +490,58 @@ export class BoardRoom {
     // An action this board does not know is an error, never a silent save.
     const ACTIONS = { notes: ['delete'], reminders: ['delete'], slides: ['delete', 'move'], photos: ['delete'], screens: ['remove', 'refresh'] };
     if (action !== undefined && !(ACTIONS[kind] || []).includes(action)) throw new ApiError(404, 'not_found', 'This action does not exist.');
+    const NO_ID = { 'slide-time': [], token: ['label'], message: ['clear'], drawing: ['clear', 'undo'] };
+    if (NO_ID[kind] && id !== undefined && !NO_ID[kind].includes(id)) throw new ApiError(404, 'not_found', 'This action does not exist.');
 
     if (kind === 'notes') {
       if (!id) {
-        if (this.count('note') >= LIMITS.notes) throw new ApiError(409, 'limit', `A board can have ${LIMITS.notes} notes. Remove an old one first.`);
         const data = { text: text(b.text, 'text', { min: 1, max: 200, lines: true }), color: oneOf(b.color, 'color', NOTE_COLORS, 'yellow'), by };
+        const last = this.justAdded('note');
+        if (last && last.text === data.text && last.color === data.color && last.by === by) return { body: this.current({ notes: this.notes() }) };
+        if (this.count('note') >= LIMITS.notes) throw new ApiError(409, 'limit', `A board can have ${LIMITS.notes} notes. Remove an old one first.`);
+        this.spend();
         this.insert('note', Date.now(), data);
         return { body: this.patch({ notes: this.notes() }) };
       }
-      const it = this.item('note', id);
-      if (action === 'delete') this.sql.exec('DELETE FROM items WHERE id = ?', id);
-      else {
-        if (b.text !== undefined) it.data.text = text(b.text, 'text', { min: 1, max: 200, lines: true });
-        if (b.color !== undefined) it.data.color = oneOf(b.color, 'color', NOTE_COLORS);
-        this.save(id, it.data);
+      const it = this.find('note', id);
+      if (action === 'delete') {
+        if (!it) return { body: this.current({ notes: this.notes() }) }; // already gone: a repeat delete is fine
+        this.spend();
+        this.sql.exec('DELETE FROM items WHERE id = ?', id);
+        return { body: this.patch({ notes: this.notes() }) };
       }
+      if (!it) this.item('note', id);
+      if (b.text !== undefined) it.data.text = text(b.text, 'text', { min: 1, max: 200, lines: true });
+      if (b.color !== undefined) it.data.color = oneOf(b.color, 'color', NOTE_COLORS);
+      this.spend();
+      this.save(id, it.data);
       return { body: this.patch({ notes: this.notes() }) };
     }
 
     if (kind === 'reminders') {
       if (!id) {
-        if (this.count('reminder') >= LIMITS.reminders) throw new ApiError(409, 'limit', `A board can have ${LIMITS.reminders} reminders. Remove an old one first.`);
         const data = { text: text(b.text, 'text', { min: 1, max: 80 }), time: hhmm(b.time), date: ymd(b.date), done: null, by };
+        const last = this.justAdded('reminder');
+        if (last && last.text === data.text && last.time === data.time && last.date === data.date && last.by === by) return { body: this.current({ reminders: this.reminders() }) };
+        if (this.count('reminder') >= LIMITS.reminders) throw new ApiError(409, 'limit', `A board can have ${LIMITS.reminders} reminders. Remove an old one first.`);
+        this.spend();
         this.insert('reminder', Date.now(), data);
         return { body: this.patch({ reminders: this.reminders() }) };
       }
-      const it = this.item('reminder', id);
-      if (action === 'delete') this.sql.exec('DELETE FROM items WHERE id = ?', id);
-      else {
-        if (b.text !== undefined) it.data.text = text(b.text, 'text', { min: 1, max: 80 });
-        if (b.time !== undefined) it.data.time = hhmm(b.time);
-        if (b.date !== undefined) it.data.date = ymd(b.date);
-        if (b.done !== undefined) it.data.done = b.done === null ? null : ymd(b.done, 'done');
-        this.save(id, it.data);
+      const it = this.find('reminder', id);
+      if (action === 'delete') {
+        if (!it) return { body: this.current({ reminders: this.reminders() }) };
+        this.spend();
+        this.sql.exec('DELETE FROM items WHERE id = ?', id);
+        return { body: this.patch({ reminders: this.reminders() }) };
       }
+      if (!it) this.item('reminder', id);
+      if (b.text !== undefined) it.data.text = text(b.text, 'text', { min: 1, max: 80 });
+      if (b.time !== undefined) it.data.time = hhmm(b.time);
+      if (b.date !== undefined) it.data.date = ymd(b.date);
+      if (b.done !== undefined) it.data.done = b.done === null ? null : ymd(b.done, 'done');
+      this.spend();
+      this.save(id, it.data);
       return { body: this.patch({ reminders: this.reminders() }) };
     }
 
@@ -449,16 +559,26 @@ export class BoardRoom {
         return data;
       };
       if (!id) {
-        if (this.count('slide') >= LIMITS.slides) throw new ApiError(409, 'limit', `A board can have ${LIMITS.slides} slides. Remove an old one first.`);
         if (b.title === undefined) b.title = '';
         const data = fields({ title: '', price: '', body: '', color: 'slate', photo: null, on: true });
-        const last = this.q("SELECT MAX(pos) AS m FROM items WHERE type = 'slide'")[0].m || 0;
-        this.insert('slide', last + 1, data);
+        const last = this.justAdded('slide');
+        if (last && ['title', 'price', 'body', 'color', 'photo'].every((k) => last[k] === data[k])) return { body: this.current({ slides: this.slides() }) };
+        if (this.count('slide') >= LIMITS.slides) throw new ApiError(409, 'limit', `A board can have ${LIMITS.slides} slides. Remove an old one first.`);
+        this.spend();
+        const max = this.q("SELECT MAX(pos) AS m FROM items WHERE type = 'slide'")[0].m || 0;
+        this.insert('slide', max + 1, data);
         return { body: this.patch({ slides: this.slides() }) };
       }
-      const it = this.item('slide', id);
-      if (action === 'delete') this.sql.exec('DELETE FROM items WHERE id = ?', id);
-      else if (action === 'move') {
+      const it = this.find('slide', id);
+      if (action === 'delete') {
+        if (!it) return { body: this.current({ slides: this.slides() }) };
+        this.spend();
+        this.sql.exec('DELETE FROM items WHERE id = ?', id);
+        return { body: this.patch({ slides: this.slides() }) };
+      }
+      if (!it) this.item('slide', id);
+      this.spend();
+      if (action === 'move') {
         const dir = int(b.dir, 'dir', -1, 1);
         const list = this.q("SELECT id, pos FROM items WHERE type = 'slide' ORDER BY pos, id");
         const i = list.findIndex((r) => r.id === id);
@@ -474,13 +594,17 @@ export class BoardRoom {
 
     if (kind === 'slide-time') {
       const sec = int(b.sec, 'sec', 4, 60);
+      if (sec === this.meta('slideSec', 8)) return { body: this.current({ slideSec: sec }) };
+      this.spend();
       this.setMeta('slideSec', sec);
       return { body: this.patch({ slideSec: sec }) };
     }
 
     if (kind === 'photos' && id) {
-      const it = this.item('photo', id);
+      const it = this.find('photo', id);
       if (action === 'delete') {
+        if (!it) return { body: this.current({ photos: await this.photos() }) };
+        this.spend();
         this.sql.exec('DELETE FROM items WHERE id = ?', id);
         this.sql.exec('DELETE FROM blobs WHERE id = ?', id);
         this.urls.delete(id);
@@ -497,7 +621,9 @@ export class BoardRoom {
         if (slidesChanged) fields.slides = this.slides();
         return { body: this.patch(fields) };
       }
+      if (!it) this.item('photo', id);
       it.data.cap = text(b.cap, 'cap', { max: 80 });
+      this.spend();
       this.save(id, it.data);
       return { body: this.patch({ photos: await this.photos() }) };
     }
@@ -506,18 +632,23 @@ export class BoardRoom {
       const t = this.token();
       if (id === 'label') {
         t.label = text(b.label, 'label', { max: 30 });
+        this.spend();
         this.setMeta('token', t);
         return { body: this.patch({ token: t }) };
       }
       const a = oneOf(b.action, 'action', ['next', 'back', 'set', 'reset', 'again']);
+      // Next or Call again pressed twice within a moment is one press: no customer is skipped by a double tap.
+      if ((a === 'next' || a === 'again') && t.last === a && Date.now() - (t.at || 0) < 1500) return { body: this.current({ token: t }) };
       if (a === 'next') {
         if (t.n >= 9999) throw new ApiError(409, 'token_max', 'The token number cannot go above 9999. Start again from 1.');
         t.n += 1;
       } else if (a === 'back') t.n = Math.max(0, t.n - 1);
       else if (a === 'set') t.n = int(b.n, 'n', 0, 9999);
       else if (a === 'reset') t.n = 0;
+      this.spend();
       t.at = Date.now();
       t.by = by;
+      t.last = a;
       t.seq = (t.seq || 0) + 1;
       t.call = a !== 'back' && a !== 'reset' && t.n > 0; // the TV chimes for a call, not for a correction
       this.setMeta('token', t);
@@ -526,13 +657,19 @@ export class BoardRoom {
 
     if (kind === 'message') {
       if (id === 'clear') {
+        if (!this.msg()) return { body: this.current({ msg: null }) };
+        this.spend();
         this.setMeta('msg', null);
         await this.scheduleAlarm();
         return { body: this.patch({ msg: null }) };
       }
       const minutes = int(b.minutes, 'minutes', 0, 240);
       if (!MSG_MINUTES.includes(minutes)) throw new ApiError(400, 'invalid', 'Pick how long to show the message.', { field: 'minutes' });
-      const m = { id: randomId('m', 8), kind: 'msg', text: text(b.text, 'text', { min: 1, max: 140, lines: true }), by, at: Date.now(), until: minutes ? Date.now() + minutes * 60000 : null };
+      const msgText = text(b.text, 'text', { min: 1, max: 140, lines: true });
+      const cur = this.msg();
+      if (cur && cur.kind === 'msg' && cur.text === msgText && cur.by === by && Date.now() - cur.at < DEDUPE_MS) return { body: this.current({ msg: cur }) };
+      this.spend();
+      const m = { id: randomId('m', 8), kind: 'msg', text: msgText, by, at: Date.now(), until: minutes ? Date.now() + minutes * 60000 : null };
       this.setMeta('msg', m);
       await this.scheduleAlarm();
       return { body: this.patch({ msg: m }) };
@@ -544,6 +681,7 @@ export class BoardRoom {
         id: randomId('m', 8), kind: 'ai', q: text(b.q, 'q', { max: 300 }), title: text(b.title, 'title', { max: 90 }),
         lines, by, at: Date.now(), until: Date.now() + 30 * 60000,
       };
+      this.spend();
       this.setMeta('msg', m);
       await this.scheduleAlarm();
       return { body: this.patch({ msg: m }) };
@@ -551,12 +689,15 @@ export class BoardRoom {
 
     if (kind === 'drawing') {
       if (id === 'clear') {
+        if (!this.q('SELECT 1 AS x FROM strokes LIMIT 1').length) return { body: this.current({ strokes: [] }) };
+        this.spend();
         this.sql.exec('DELETE FROM strokes');
         return { body: this.patch({ strokes: [] }) };
       }
       if (id === 'undo') {
         const last = this.q('SELECT id FROM strokes WHERE uid = ? ORDER BY seq DESC LIMIT 1', actor.id)[0];
         if (!last) throw new ApiError(409, 'nothing', 'There is nothing of yours to undo.');
+        this.spend();
         this.sql.exec('DELETE FROM strokes WHERE id = ?', last.id);
         const v = this.bump();
         this.broadcast({ t: 'unstroke', v, id: last.id });
@@ -567,8 +708,9 @@ export class BoardRoom {
     if (kind === 'screens') {
       if (id === 'create') return { body: await this.createScreen(b), status: 201 };
       const r = this.screenRow(id);
-      if (!r) throw new ApiError(404, 'gone', 'This TV was already removed.');
       if (action === 'remove') {
+        if (!r) return { body: { ok: true, screens: this.screens() } }; // already removed
+        this.spend();
         this.sql.exec('DELETE FROM screens WHERE id = ?', id);
         for (const ws of this.ctx.getWebSockets('scr:' + id)) {
           this.send(ws, { t: 'removed' });
@@ -577,6 +719,7 @@ export class BoardRoom {
         this.pushScreens();
         return { body: { ok: true, screens: this.screens() } };
       }
+      if (!r) throw new ApiError(404, 'gone', 'This TV was already removed.');
       if (action === 'refresh') {
         for (const ws of this.ctx.getWebSockets('scr:' + id)) this.send(ws, { t: 'reload' });
         return { body: { ok: true, online: this.online(id) } };
@@ -585,6 +728,7 @@ export class BoardRoom {
       const mode = b.mode !== undefined ? oneOf(b.mode, 'mode', MODES) : r.mode;
       const lang = b.lang !== undefined ? oneOf(b.lang, 'lang', LANGS) : r.lang;
       const opts = cleanOpts(b.opts, JSON.parse(r.opts));
+      this.spend();
       this.sql.exec('UPDATE screens SET name = ?, mode = ?, lang = ?, opts = ? WHERE id = ?', name, mode, lang, JSON.stringify(opts), id);
       const out = this.screenOut(this.screenRow(id));
       for (const ws of this.ctx.getWebSockets('scr:' + id)) this.send(ws, { t: 'screen', screen: out });
@@ -598,6 +742,7 @@ export class BoardRoom {
   async createScreen(b) {
     const n = this.q('SELECT COUNT(*) AS n FROM screens')[0].n;
     if (n >= LIMITS.screens) throw new ApiError(409, 'limit', `A board can have ${LIMITS.screens} TVs. Remove one you no longer use.`);
+    this.spend();
     const id = randomId('s', 11);
     const secret = randomToken(32);
     const name = text(b.name, 'name', { min: 1, max: 40 });
@@ -638,11 +783,20 @@ export class BoardRoom {
   }
 
   async kick(userId) {
+    if (typeof userId !== 'string' || !userId) return { ok: true };
     for (const ws of this.ctx.getWebSockets('u:' + userId)) { try { ws.close(4003, 'removed'); } catch { /* closed */ } }
     // New photo addresses, so a removed member's copies of the old ones stop working.
     this.setMeta('photoKey', randomToken(24));
     this.urls.clear();
     this.patch({ photos: await this.photos() });
+    return { ok: true };
+  }
+
+  // Closes a person's live connections after their password changed or was reset. They reconnect and
+  // are checked again, so an old session that was signed out cannot keep watching or drawing.
+  drop(userId) {
+    if (typeof userId !== 'string' || !userId) return { ok: true };
+    for (const ws of this.ctx.getWebSockets('u:' + userId)) { try { ws.close(4401, 'check again'); } catch { /* closed */ } }
     return { ok: true };
   }
 
@@ -654,8 +808,12 @@ export class BoardRoom {
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
     this.urls.clear();
+    this.recent.clear();
+    this.seenWrites.clear();
+    this.budgetState = null;
+    this.budgetDirty = 0;
     this.qr = null;
-    this.schema();
+    this.ready = false; // no tables are made again: the object stays empty until a new /init
   }
 
   async scheduleAlarm() {
@@ -669,7 +827,7 @@ export class BoardRoom {
   }
 
   async alarm() {
-    if (!this.board()) return;
+    if (!this.ready || !this.board()) return;
     const now = Date.now();
     const demo = this.meta('demo', null);
     if (demo && demo.expiresAt <= now + 1000) { await this.wipeAll(4004, 'demo_expired'); return; }
@@ -690,6 +848,15 @@ export class BoardRoom {
     const bytes = new Uint8Array(buf);
     if (bytes.length > LIMITS.photoBytes) throw new ApiError(413, 'photo_big', 'This picture is too big. Use one under 1.5 MB.');
     if (bytes.length < 100 || !magicOk(bytes, mime)) throw new ApiError(415, 'photo_type', 'This file is not a picture we can show.');
+    // The same picture sent twice (a double tap, or picked again) is kept once.
+    const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf))].map((x) => x.toString(16).padStart(2, '0')).join('');
+    const same = this.q("SELECT id FROM items WHERE type = 'photo' AND json_extract(data, '$.h') = ? LIMIT 1", digest)[0];
+    if (same) {
+      const body = this.current({ photos: await this.photos() });
+      body.photo = body.photos.find((p) => p.id === same.id);
+      body.again = true;
+      return { body, status: 200 };
+    }
     if (this.count('photo') >= LIMITS.photos) throw new ApiError(409, 'limit', `A board can have ${LIMITS.photos} photos. Remove an old one first.`);
     const demo = this.meta('demo', null);
     if (demo && this.q('SELECT COUNT(*) AS n FROM blobs')[0].n >= 3) throw new ApiError(409, 'limit', 'The demo takes up to 3 of your own photos. Make your own board to add more.');
@@ -698,10 +865,11 @@ export class BoardRoom {
     let cap = '';
     try { cap = decodeURIComponent(request.headers.get('x-caption') || ''); } catch { cap = ''; }
     cap = text(cap, 'cap', { max: 80 });
+    this.spend();
     const id = randomId('p', 14);
     const now = Date.now();
     this.sql.exec('INSERT INTO blobs (id, mime, size, bytes) VALUES (?, ?, ?, ?)', id, mime, bytes.length, buf);
-    this.sql.exec('INSERT INTO items (id, type, pos, data, created) VALUES (?, ?, ?, ?, ?)', id, 'photo', now, JSON.stringify({ cap, by: actor.name || '', mime, size: bytes.length }), now);
+    this.sql.exec('INSERT INTO items (id, type, pos, data, created) VALUES (?, ?, ?, ?, ?)', id, 'photo', now, JSON.stringify({ cap, by: actor.name || '', mime, size: bytes.length, h: digest }), now);
     const body = this.patch({ photos: await this.photos() });
     body.photo = body.photos.find((p) => p.id === id);
     return { body, status: 201 };
@@ -738,6 +906,7 @@ export class BoardRoom {
       headers: {
         'Content-Type': r.mime, 'Cache-Control': 'private, max-age=2592000, immutable',
         'X-Content-Type-Options': 'nosniff', 'Content-Disposition': 'inline',
+        'Content-Security-Policy': "default-src 'none'; sandbox", 'Cross-Origin-Resource-Policy': 'same-origin',
       },
     });
   }
@@ -750,21 +919,29 @@ export class BoardRoom {
     let att;
     const tags = [];
     const cid = randomId('c', 8);
+    const now = Date.now();
     if (role === 'screen') {
       const r = await this.checkToken(request.headers.get('x-screen-token'));
       if (!r) return json({ error: 'unpaired' }, 401);
+      if (this.ctx.getWebSockets('scr:' + r.id).length >= SOCKETS_PER_SCREEN) return json({ error: 'slow_down', message: 'This TV is already connected.' }, 429);
       att = { role: 'screen', sid: r.id, cid };
       tags.push('screen', 'scr:' + r.id);
-      this.sql.exec('UPDATE screens SET seen = ?, device = ? WHERE id = ?', Date.now(), deviceLabel(request.headers.get('user-agent')), r.id);
+      const device = deviceLabel(request.headers.get('user-agent'));
+      if (device !== r.device || now - (this.seenWrites.get(r.id) || 0) > SEEN_WRITE_MS) {
+        this.sql.exec('UPDATE screens SET seen = ?, device = ? WHERE id = ?', now, device, r.id);
+        this.seenWrites.set(r.id, now);
+      }
     } else if (role === 'member' || role === 'preview') {
       const actor = decodeHeader(request, 'x-actor');
       if (!actor || !actor.id) return json({ error: 'forbidden' }, 403);
+      if (this.ctx.getWebSockets('u:' + actor.id).length >= SOCKETS_PER_USER) return json({ error: 'slow_down', message: 'Too many open windows for this board. Close some and try again.' }, 429);
+      const exp = now + SOCKET_HOURS * 3600000;
       if (role === 'member') {
-        att = { role: 'member', uid: actor.id, name: actor.name || '', cid };
+        att = { role: 'member', uid: actor.id, name: actor.name || '', cid, exp };
         tags.push('member', 'u:' + actor.id);
       } else {
         att = {
-          role: 'preview', uid: actor.id, cid,
+          role: 'preview', uid: actor.id, cid, exp,
           mode: MODES.includes(url.searchParams.get('mode')) ? url.searchParams.get('mode') : (this.board().kind === 'shop' ? 'slides' : 'board'),
           lang: LANGS.includes(url.searchParams.get('lang')) ? url.searchParams.get('lang') : this.board().lang,
           opts: { token: true, upi: true, sound: false },
@@ -782,52 +959,81 @@ export class BoardRoom {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  sockAllow(att) {
+  // Per-connection limits, kept in memory. Returns 1 to handle a message, 0 to skip it, -1 to close.
+  sockAllow(att, type) {
     const now = Date.now();
-    const e = this.sockLimits.get(att.cid);
-    if (!e || now - e.start > 1000) { this.sockLimits.set(att.cid, { start: now, n: 1 }); return 1; }
+    let e = this.sockLimits.get(att.cid);
+    if (!e) {
+      if (this.sockLimits.size > 1000) this.sockLimits.clear();
+      e = { start: now, n: 0, syncs: [], sAt: now, s: 0 };
+      this.sockLimits.set(att.cid, e);
+    }
+    if (now - e.start > 1000) { e.start = now; e.n = 0; }
     e.n++;
     if (e.n > 200) return -1;
-    return e.n <= 40 ? 1 : 0;
+    if (e.n > 40) return 0;
+    if (type === 'sync') {
+      // A full board on every request is costly to read; 6 in 30 seconds is far more than a phone or TV needs.
+      e.syncs = e.syncs.filter((t) => now - t < 30000);
+      e.syncs.push(now);
+      if (e.syncs.length > 6) return -1;
+    }
+    if (type === 'stroke') {
+      if (now - e.sAt > 1000) { e.sAt = now; e.s = 0; }
+      if (++e.s > 8) return 0; // nobody finishes more than 8 lines a second by hand
+    }
+    return 1;
   }
 
   async webSocketMessage(ws, message) {
     if (typeof message !== 'string' || message.length > 64000) return;
+    if (!this.ready || !this.board()) return;
+    if (this.expired(ws)) return;
     const att = ws.deserializeAttachment() || {};
-    const allowed = this.sockAllow(att);
-    if (allowed < 0) { try { ws.close(1008, 'too many messages'); } catch { /* closed */ } return; }
-    if (allowed === 0) return;
     let m;
-    try { m = JSON.parse(message); } catch { return; }
-    if (!m || typeof m !== 'object') return;
-    if (!this.board()) return;
+    try { m = JSON.parse(message); } catch { m = null; }
+    const type = m && typeof m === 'object' && typeof m.t === 'string' ? m.t : '';
+    const allowed = this.sockAllow(att, type);
+    if (allowed < 0) { try { ws.close(1008, 'too many messages'); } catch { /* closed */ } return; }
+    if (!type) return;
+    if (allowed === 0) {
+      if (type === 'stroke' && att.role === 'member') { this.send(ws, { t: 'error', code: 'slow_down', id: m.id }); this.broadcast({ t: 'unstroke', id: m.id }); }
+      return;
+    }
 
-    if (m.t === 'sync') { this.send(ws, await this.state(att)); return; }
-    if (m.t === 'hello' && att.role === 'screen') {
-      this.sql.exec('UPDATE screens SET seen = ? WHERE id = ?', Date.now(), att.sid);
+    if (type === 'sync') { this.send(ws, await this.state(att)); return; }
+    if (type === 'hello' && att.role === 'screen') {
+      const now = Date.now();
+      if (now - (this.seenWrites.get(att.sid) || 0) > SEEN_WRITE_MS) {
+        this.sql.exec('UPDATE screens SET seen = ? WHERE id = ?', now, att.sid);
+        this.seenWrites.set(att.sid, now);
+      }
       return;
     }
     if (att.role !== 'member') return;
 
-    if (m.t === 'ink') {
+    if (type === 'ink') {
       const s = cleanStroke(m, false);
       if (!s) return;
       this.broadcast({ t: 'ink', id: s.id, c: s.c, w: s.w, p: s.p, u: att.uid }, undefined, ws);
       return;
     }
-    if (m.t === 'stroke') {
+    if (type === 'stroke') {
       const s = cleanStroke(m, true);
       if (!s) { this.send(ws, { t: 'error', code: 'bad_stroke', id: m.id }); return; }
       if (this.q('SELECT 1 AS x FROM strokes WHERE id = ?', s.id).length) return; // already saved
-      const tot = this.q('SELECT COUNT(*) AS n, COALESCE(SUM(points), 0) AS p FROM strokes')[0];
+      const tot = this.q('SELECT COUNT(*) AS n, COALESCE(SUM(points), 0) AS p, COALESCE(MAX(seq), 0) AS seq FROM strokes')[0];
       if (tot.n >= LIMITS.strokes || tot.p + s.p.length / 2 > LIMITS.totalPoints) {
         this.send(ws, { t: 'error', code: 'drawing_full', id: s.id });
         this.broadcast({ t: 'unstroke', id: s.id });
         return;
       }
-      const seq = (this.meta('seq', 0) || 0) + 1;
-      this.setMeta('seq', seq);
-      this.sql.exec('INSERT INTO strokes (id, seq, uid, points, data) VALUES (?, ?, ?, ?, ?)', s.id, seq, att.uid, s.p.length / 2, JSON.stringify(s));
+      try { this.spend(); } catch (err) {
+        this.send(ws, { t: 'error', code: 'slow_down', id: s.id, wait: err.extra && err.extra.wait });
+        this.broadcast({ t: 'unstroke', id: s.id });
+        return;
+      }
+      this.sql.exec('INSERT INTO strokes (id, seq, uid, points, data) VALUES (?, ?, ?, ?, ?)', s.id, tot.seq + 1, att.uid, s.p.length / 2, JSON.stringify(s));
       const v = this.bump();
       this.broadcast({ t: 'stroke', v, s });
     }
@@ -837,8 +1043,13 @@ export class BoardRoom {
     const att = ws.deserializeAttachment() || {};
     this.sockLimits.delete(att.cid);
     try { ws.close(1000, 'bye'); } catch { /* already closed */ }
-    if (att.role === 'screen' && this.board()) {
-      this.sql.exec('UPDATE screens SET seen = ? WHERE id = ?', Date.now(), att.sid);
+    if (att.role === 'screen' && this.ready && this.board()) {
+      const now = Date.now();
+      // Saved so the phone can show when the TV was last on, but not more than once a minute.
+      if (now - (this.seenWrites.get(att.sid) || 0) > 60000 && this.screenRow(att.sid)) {
+        this.sql.exec('UPDATE screens SET seen = ? WHERE id = ?', now, att.sid);
+        this.seenWrites.set(att.sid, now);
+      }
       this.pushScreens(ws);
     }
   }
